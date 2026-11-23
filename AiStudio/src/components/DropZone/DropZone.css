@@ -1,0 +1,108 @@
+.dropzone {
+  min-height: 160px;
+  background: var(--color-sunken);
+  color: var(--color-muted);
+  border: 1.5px dashed var(--color-border-strong);
+  border-radius: var(--radius-md);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-6);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+
+.dropzone[data-over="true"] {
+  background: var(--color-tide-soft);
+  border-color: var(--color-tide);
+  color: var(--color-ink);
+}
+
+.dropzone[data-error="true"] {
+  background: var(--color-danger-soft);
+  border: 1.5px solid var(--color-danger);
+}
+
+.dropzone-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: var(--space-1);
+}
+
+.dropzone-icon {
+  color: var(--color-tide);
+  margin-bottom: var(--space-1);
+}
+
+.icon-danger {
+  color: var(--color-danger);
+}
+
+.icon-tide {
+  color: var(--color-tide);
+}
+
+.dropzone-title {
+  font: 600 var(--text-sm) var(--font-sans);
+  color: var(--color-ink);
+}
+
+.dropzone-subtitle {
+  font: 400 var(--text-xs) var(--font-sans);
+  color: var(--color-muted);
+}
+
+.dropzone-hint {
+  font: 400 11px var(--font-sans);
+  color: var(--color-faint);
+  margin-top: 4px;
+}
+
+.dropzone-uploading {
+  width: 100%;
+  max-width: 300px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.dropzone-file-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.dropzone-filename {
+  font: 500 var(--text-sm) var(--font-sans);
+  color: var(--color-ink);
+}
+
+.dropzone-filesize {
+  font: 400 var(--text-xs) var(--font-sans);
+  color: var(--color-muted);
+}
+
+.progress {
+  height: 4px;
+  background: var(--color-border);
+  border-radius: var(--radius-full);
+  overflow: hidden;
+}
+
+.progress > i {
+  display: block;
+  height: 100%;
+  background: var(--color-tide);
+  border-radius: inherit;
+  transition: width 200ms ease;
+}
+
+.dropzone-percent {
+  font: 500 var(--text-xs) var(--font-sans);
+  color: var(--color-muted);
+  text-align: right;
+}

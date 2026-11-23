@@ -1,0 +1,73 @@
+.codeblock {
+  background: var(--color-code-bg);
+  color: var(--color-code-text);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  margin-block: var(--space-3);
+  font-family: var(--font-mono);
+}
+
+.codeblock-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  height: 36px;
+  padding: 0 var(--space-3);
+  background: rgba(230, 236, 239, 0.06);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.codeblock-lang {
+  font: 500 var(--text-xs) var(--font-sans);
+  color: var(--color-code-text);
+  opacity: 0.8;
+  text-transform: lowercase;
+}
+
+.codeblock-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: transparent;
+  border: none;
+  color: var(--color-code-text);
+  opacity: 0.75;
+  font: 500 var(--text-xs) var(--font-sans);
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: opacity var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+
+.codeblock-copy-btn:hover {
+  opacity: 1;
+  background: rgba(230, 236, 239, 0.12);
+}
+
+.codeblock-pre {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  overflow-x: auto;
+  font: 400 var(--text-sm)/1.5 var(--font-mono);
+  color: var(--color-code-text);
+}
+
+.codeblock-collapse-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  padding: var(--space-2);
+  background: rgba(230, 236, 239, 0.04);
+  border: none;
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+  color: var(--color-code-text);
+  font: 500 var(--text-xs) var(--font-sans);
+  cursor: pointer;
+}
+
+.codeblock-collapse-btn:hover {
+  background: rgba(230, 236, 239, 0.08);
+}

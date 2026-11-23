@@ -1,0 +1,126 @@
+import { Injectable } from '@nestjs/common';
+import { DatabaseService } from '../database/database.service';
+
+export interface FeedbackRecord {
+  id: number;
+  conversationId: string;
+  messageId: string;
+  createdAt: string;
+  model: string;
+  systemPrompt?: string;
+  userPrompt: string;
+  modelAnswer: string;
+  rating: number;
+  correctedAnswer?: string;
+  comment?: string;
+  approvedForTraining: boolean;
+  containsSensitive: boolean;
+}
+
+@Injectable()
+export class FeedbackService {
+  constructor(private readonly databaseService: DatabaseService) {}
+
+  getAll(): FeedbackRecord[] {
+    const db = this.databaseService.getDb();
+    const rows = db.prepare('SELECT * FROM feedback ORDER BY created_at DESC').all() as any[];
+    return rows.map((r) => ({
+      id: r.id,
+      conversationId: r.conversation_id,
+      messageId: r.message_id,
+      createdAt: r.created_at,
+      model: r.model,
+      systemPrompt: r.system_prompt,
+      userPrompt: r.user_prompt,
+      modelAnswer: r.model_answer,
+      rating: r.rating,
+      correctedAnswer: r.corrected_answer,
+      comment: r.comment,
+      approvedForTraining: Boolean(r.approved_for_training),
+      containsSensitive: Boolean(r.contains_sensitive),
+    }));
+  }
+
+  create(data: {
+    conversationId: string;
+    messageId: string;
+    model: string;
+    systemPrompt?: string;
+    userPrompt: string;
+    modelAnswer: string;
+    rating: number;
+    correctedAnswer?: string;
+    comment?: string;
+  }): FeedbackRecord {
+    const db = this.databaseService.getDb();
+    const approved = data.rating === 1 ? 1 : 0;
+
+    const res = db.prepare(`
+      INSERT INTO feedback (
+        conversation_id, message_id, model, system_prompt, user_prompt,
+        model_answer, rating, corrected_answer, comment, approved_for_training, contains_sensitive
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+    `).run(
+      data.conversationId,
+      data.messageId,
+      data.model,
+      data.systemPrompt || '',
+      data.userPrompt,
+      data.modelAnswer,
+      data.rating,
+      data.correctedAnswer || null,
+      data.comment || null,
+      approved,
+    );
+
+    return {
+      id: Number(res.lastInsertRowid),
+      conversationId: data.conversationId,
+      messageId: data.messageId,
+      createdAt: new Date().toISOString(),
+      model: data.model,
+      systemPrompt: data.systemPrompt,
+      userPrompt: data.userPrompt,
+      modelAnswer: data.modelAnswer,
+      rating: data.rating,
+      correctedAnswer: data.correctedAnswer,
+      comment: data.comment,
+      approvedForTraining: Boolean(approved),
+      containsSensitive: false,
+    };
+  }
+
+  toggleApproved(id: number): boolean {
+    const db = this.databaseService.getDb();
+    db.prepare('UPDATE feedback SET approved_for_training = 1 - approved_for_training WHERE id = ?').run(id);
+    const row = db.prepare('SELECT approved_for_training FROM feedback WHERE id = ?').get(id) as any;
+    return Boolean(row?.approved_for_training);
+  }
+
+  toggleSensitive(id: number): boolean {
+    const db = this.databaseService.getDb();
+    db.prepare('UPDATE feedback SET contains_sensitive = 1 - contains_sensitive WHERE id = ?').run(id);
+    const row = db.prepare('SELECT contains_sensitive FROM feedback WHERE id = ?').get(id) as any;
+    return Boolean(row?.contains_sensitive);
+  }
+
+  exportJsonl(): string {
+    const db = this.databaseService.getDb();
+    // Only rows where approved_for_training = 1 and contains_sensitive = 0 (Roadmap Page 9)
+    const rows = db.prepare(`
+      SELECT system_prompt, user_prompt, COALESCE(corrected_answer, model_answer) as answer
+      FROM feedback
+      WHERE approved_for_training = 1 AND contains_sensitive = 0
+    `).all() as any[];
+
+    return rows.map((r) => {
+      const msgs = [];
+      if (r.system_prompt) {
+        msgs.push({ role: 'system', content: r.system_prompt });
+      }
+      msgs.push({ role: 'user', content: r.user_prompt });
+      msgs.push({ role: 'assistant', content: r.answer });
+      return JSON.stringify({ messages: msgs });
+    }).join('\n');
+  }
+}

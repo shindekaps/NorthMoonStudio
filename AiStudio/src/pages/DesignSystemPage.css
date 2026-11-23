@@ -1,0 +1,108 @@
+.design-page {
+  padding: var(--space-8) var(--space-6);
+  max-width: 960px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+}
+
+.design-header {
+  border-bottom: 1px solid var(--color-border);
+  padding-bottom: var(--space-6);
+}
+
+.design-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.design-badge {
+  align-self: flex-start;
+  padding: 2px 8px;
+  background: var(--color-tide-soft);
+  color: var(--color-ink);
+  font: 600 var(--text-xs) var(--font-sans);
+  border-radius: var(--radius-full);
+}
+
+.design-title-group h1 {
+  font: 600 var(--text-2xl) var(--font-serif);
+  color: var(--color-ink);
+  margin: 0;
+}
+
+.design-subtitle {
+  font: 400 var(--text-base) var(--font-sans);
+  color: var(--color-muted);
+  margin: 0;
+}
+
+.design-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding-bottom: var(--space-6);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.section-title {
+  font: 600 var(--text-lg) var(--font-serif);
+  color: var(--color-ink);
+  margin: 0;
+}
+
+.section-desc {
+  font: 400 var(--text-sm) var(--font-sans);
+  color: var(--color-muted);
+  margin: 0;
+}
+
+.sub-heading {
+  font: 600 var(--text-xs) var(--font-sans);
+  color: var(--color-muted);
+  margin-bottom: var(--space-2);
+}
+
+.palette-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: var(--space-3);
+}
+
+.swatch-card {
+  height: 80px;
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  color: var(--color-ink);
+}
+
+.swatch-name {
+  font: 600 var(--text-xs) var(--font-sans);
+}
+
+.swatch-sub {
+  font: 400 11px var(--font-sans);
+  opacity: 0.8;
+}
+
+.component-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.messages-demo-container {
+  background: var(--color-paper);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}

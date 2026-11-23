@@ -1,0 +1,98 @@
+.toolcard {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  margin-block: var(--space-2);
+  overflow: hidden;
+  transition: border-color var(--dur-fast) var(--ease-out);
+}
+
+.toolcard-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: var(--space-3) var(--space-4);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  text-align: left;
+}
+
+.toolcard-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.toolcard-chevron svg {
+  color: var(--color-muted);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.toolcard-chevron svg.open {
+  transform: rotate(90deg);
+}
+
+.toolcard-name {
+  font: 500 var(--text-sm) var(--font-mono);
+  color: var(--color-ink);
+}
+
+.toolcard-status-info {
+  font: 400 var(--text-xs) var(--font-sans);
+}
+
+.status-running {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-tide);
+}
+
+.status-done {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-muted);
+}
+
+.status-done .icon {
+  color: var(--color-success);
+}
+
+.status-failed {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-danger);
+}
+
+.spin {
+  animation: spin 1s linear infinite;
+}
+
+.toolcard-detail {
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-sunken);
+  border-top: 1px solid var(--color-border);
+  font: 400 var(--text-xs)/1.5 var(--font-mono);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.toolcard-subheading {
+  font: 600 var(--text-xs) var(--font-sans);
+  color: var(--color-muted);
+  margin-bottom: 2px;
+}
+
+.toolcard-code {
+  margin: 0;
+  padding: var(--space-2);
+  background: var(--color-surface);
+  border-radius: var(--radius-sm);
+  overflow-x: auto;
+  color: var(--color-ink);
+}

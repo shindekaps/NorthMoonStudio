@@ -1,0 +1,249 @@
+import { Injectable } from '@nestjs/common';
+import { DatabaseService } from '../database/database.service';
+import { OllamaService } from '../ollama/ollama.service';
+import { DocumentsService } from '../documents/documents.service';
+import { MemoryService } from '../memory/memory.service';
+import { ToolsService } from '../tools/tools.service';
+import type { Response } from 'express';
+
+export interface ChatMessageDto {
+  id: string;
+  conversationId: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  timestamp: string;
+  citations?: any[];
+  toolCalls?: any[];
+  feedback?: any;
+}
+
+export interface ConversationDto {
+  id: string;
+  title: string;
+  category: string;
+  model: string;
+  createdAt: string;
+  updatedAt: string;
+  messages: ChatMessageDto[];
+}
+
+@Injectable()
+export class ChatService {
+  constructor(
+    private readonly databaseService: DatabaseService,
+    private readonly ollamaService: OllamaService,
+    private readonly documentsService: DocumentsService,
+    private readonly memoryService: MemoryService,
+    private readonly toolsService: ToolsService,
+  ) {}
+
+  getConversations(): ConversationDto[] {
+    const db = this.databaseService.getDb();
+    const convRows = db.prepare('SELECT * FROM conversations ORDER BY updated_at DESC').all() as any[];
+
+    return convRows.map((conv) => {
+      const msgRows = db.prepare('SELECT * FROM messages WHERE conversation_id = ? ORDER BY rowid ASC').all(conv.id) as any[];
+      return {
+        id: conv.id,
+        title: conv.title,
+        category: conv.category,
+        model: conv.model,
+        createdAt: conv.created_at,
+        updatedAt: conv.updated_at,
+        messages: msgRows.map((m) => ({
+          id: m.id,
+          conversationId: m.conversation_id,
+          role: m.role,
+          content: m.content,
+          timestamp: m.timestamp,
+          citations: m.citations ? JSON.parse(m.citations) : undefined,
+          toolCalls: m.tool_calls ? JSON.parse(m.tool_calls) : undefined,
+          feedback: m.feedback ? JSON.parse(m.feedback) : undefined,
+        })),
+      };
+    });
+  }
+
+  getConversation(id: string): ConversationDto | null {
+    const db = this.databaseService.getDb();
+    const conv = db.prepare('SELECT * FROM conversations WHERE id = ?').get(id) as any;
+    if (!conv) return null;
+
+    const msgRows = db.prepare('SELECT * FROM messages WHERE conversation_id = ? ORDER BY rowid ASC').all(id) as any[];
+    return {
+      id: conv.id,
+      title: conv.title,
+      category: conv.category,
+      model: conv.model,
+      createdAt: conv.created_at,
+      updatedAt: conv.updated_at,
+      messages: msgRows.map((m) => ({
+        id: m.id,
+        conversationId: m.conversation_id,
+        role: m.role,
+        content: m.content,
+        timestamp: m.timestamp,
+        citations: m.citations ? JSON.parse(m.citations) : undefined,
+        toolCalls: m.tool_calls ? JSON.parse(m.tool_calls) : undefined,
+        feedback: m.feedback ? JSON.parse(m.feedback) : undefined,
+      })),
+    };
+  }
+
+  createConversation(title = 'New chat', model = 'qwen2.5-coder:7b', category = 'Today'): ConversationDto {
+    const db = this.databaseService.getDb();
+    const id = `conv-${Date.now()}`;
+    const now = new Date().toISOString();
+
+    db.prepare(`
+      INSERT INTO conversations (id, title, category, model, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(id, title, category, model, now, now);
+
+    return {
+      id,
+      title,
+      category,
+      model,
+      createdAt: now,
+      updatedAt: now,
+      messages: [],
+    };
+  }
+
+  deleteConversation(id: string): void {
+    const db = this.databaseService.getDb();
+    db.prepare('DELETE FROM messages WHERE conversation_id = ?').run(id);
+    db.prepare('DELETE FROM conversations WHERE id = ?').run(id);
+  }
+
+  updateConversation(id: string, updates: { title?: string; model?: string; category?: string }): void {
+    const db = this.databaseService.getDb();
+    const now = new Date().toISOString();
+    const existing = db.prepare('SELECT * FROM conversations WHERE id = ?').get(id) as any;
+    if (!existing) return;
+
+    db.prepare(`
+      UPDATE conversations
+      SET title = ?, model = ?, category = ?, updated_at = ?
+      WHERE id = ?
+    `).run(
+      updates.title ?? existing.title,
+      updates.model ?? existing.model,
+      updates.category ?? existing.category,
+      now,
+      id,
+    );
+  }
+
+  async streamChat(
+    res: Response,
+    dto: {
+      conversationId: string;
+      message: string;
+      model?: string;
+      temperature?: number;
+      systemPrompt?: string;
+    },
+  ) {
+    const db = this.databaseService.getDb();
+    const convId = dto.conversationId;
+    const model = dto.model || 'qwen2.5-coder:7b';
+    const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+    // Set SSE headers
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+
+    // 1. Save User Message
+    const userMsgId = `msg-${Date.now()}`;
+    db.prepare(`
+      INSERT INTO messages (id, conversation_id, role, content, timestamp)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(userMsgId, convId, 'user', dto.message, nowStr);
+
+    res.write(`data: ${JSON.stringify({ type: 'user_message_saved', messageId: userMsgId })}\n\n`);
+
+    // 2. Check and Execute Safe Tools (Calculator)
+    let toolCallData: any = null;
+    const calcMatch = dto.message.match(/calculate\s+([0-9+\-*/(). ]+)/i) || dto.message.match(/what is\s+([0-9+\-*/(). ]+)/i);
+    if (calcMatch && calcMatch[1]) {
+      const toolRes = await this.toolsService.execute('calculator', { expression: calcMatch[1].trim() });
+      toolCallData = {
+        id: `tool-${Date.now()}`,
+        toolName: 'calculator',
+        status: 'done',
+        duration: '0.15 s',
+        args: { expression: calcMatch[1].trim() },
+        result: toolRes.result,
+      };
+      res.write(`data: ${JSON.stringify({ type: 'tool_call', tool: toolCallData })}\n\n`);
+    }
+
+    // 3. Search RAG Document Chunks for Citations
+    const citations = await this.documentsService.search(dto.message);
+    if (citations.length > 0) {
+      res.write(`data: ${JSON.stringify({ type: 'citations', citations })}\n\n`);
+    }
+
+    // 4. Inject Active Memory Rules
+    const activeRules = this.memoryService.getActiveRules();
+    let prompt = dto.systemPrompt || 'You are MyAI Studio, a private engineering assistant.';
+    if (activeRules.length > 0) {
+      prompt += `\n\nUser Preferences:\n- ${activeRules.join('\n- ')}`;
+    }
+    if (citations.length > 0) {
+      prompt += `\n\nSupporting Document Excerpts:\n${citations
+        .map((c) => `[Source: ${c.source}, Page ${c.page}]: ${c.excerpt}`)
+        .join('\n')}`;
+    }
+
+    // 5. Gather Chat History
+    const historyRows = db.prepare('SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY rowid ASC').all(convId) as any[];
+    const messages = historyRows.map((r) => ({ role: r.role, content: r.content }));
+
+    let fullAssistantResponse = '';
+
+    await this.ollamaService.streamChat({
+      model,
+      messages,
+      systemPrompt: prompt,
+      temperature: dto.temperature ?? 0.7,
+      onChunk: (chunk: string) => {
+        fullAssistantResponse += chunk;
+        res.write(`data: ${JSON.stringify({ type: 'chunk', delta: chunk })}\n\n`);
+      },
+      onDone: () => {
+        // Save Assistant Message in Database
+        const assistantMsgId = `msg-${Date.now() + 1}`;
+        db.prepare(`
+          INSERT INTO messages (id, conversation_id, role, content, timestamp, citations, tool_calls)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          assistantMsgId,
+          convId,
+          'assistant',
+          fullAssistantResponse,
+          nowStr,
+          citations.length > 0 ? JSON.stringify(citations) : null,
+          toolCallData ? JSON.stringify([toolCallData]) : null,
+        );
+
+        // Update conversation title if needed
+        const conv = db.prepare('SELECT title, (SELECT COUNT(*) FROM messages WHERE conversation_id = ?) as msg_count FROM conversations WHERE id = ?').get(convId, convId) as any;
+        if (conv && (conv.title === 'New chat' || conv.msg_count <= 2)) {
+          const newTitle = dto.message.length > 36 ? dto.message.slice(0, 36) + '...' : dto.message;
+          db.prepare('UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?').run(newTitle, new Date().toISOString(), convId);
+        }
+
+        res.write(`data: ${JSON.stringify({ type: 'done', messageId: assistantMsgId })}\n\n`);
+        res.end();
+      },
+      onError: (err: Error) => {
+        res.write(`data: ${JSON.stringify({ type: 'error', error: err.message })}\n\n`);
+        res.end();
+      },
+    });
+  }
+}

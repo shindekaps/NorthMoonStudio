@@ -1,0 +1,55 @@
+.msg-user-wrapper {
+  display: flex;
+  justify-content: flex-end;
+  margin-block: var(--space-4);
+  width: 100%;
+}
+
+.msg-user {
+  position: relative;
+  max-width: 85%;
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-tide-soft);
+  color: var(--color-ink);
+  border-radius: var(--radius-lg);
+  font: 400 var(--text-base)/1.5 var(--font-sans);
+}
+
+.msg-user-content {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.msg-user-actions {
+  display: flex;
+  gap: var(--space-1);
+  position: absolute;
+  bottom: -28px;
+  right: 0;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.msg-user-wrapper:hover .msg-user-actions,
+.msg-user-wrapper:focus-within .msg-user-actions {
+  opacity: 1;
+}
+
+.msg-quiet-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: none;
+  background: var(--color-surface);
+  color: var(--color-muted);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+}
+
+.msg-quiet-btn:hover {
+  background: var(--color-sunken);
+  color: var(--color-ink);
+}

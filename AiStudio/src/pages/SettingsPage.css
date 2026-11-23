@@ -1,0 +1,106 @@
+.settings-page {
+  padding: var(--space-8) var(--space-6);
+  max-width: 760px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.settings-header {
+  border-bottom: 1px solid var(--color-border);
+  padding-bottom: var(--space-4);
+}
+
+.settings-title-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.settings-header h1 {
+  font: 600 var(--text-2xl) var(--font-serif);
+  color: var(--color-ink);
+  margin: 0;
+}
+
+.settings-subtitle {
+  font: 400 var(--text-sm) var(--font-sans);
+  color: var(--color-muted);
+  margin: var(--space-1) 0 0;
+}
+
+.settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.settings-card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.settings-card h2 {
+  font: 600 var(--text-base) var(--font-sans);
+  color: var(--color-ink);
+  margin: 0 0 var(--space-1);
+}
+
+.setting-slider-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.slider-label-row {
+  display: flex;
+  justify-content: space-between;
+  font: 500 var(--text-xs) var(--font-sans);
+  color: var(--color-ink);
+}
+
+.slider-hint {
+  color: var(--color-muted);
+}
+
+.settings-slider {
+  accent-color: var(--color-tide);
+  cursor: pointer;
+}
+
+.settings-select {
+  height: 40px;
+  padding: 0 var(--space-3);
+  background: var(--color-paper);
+  color: var(--color-ink);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  font: 400 var(--text-sm) var(--font-sans);
+}
+
+.system-prompt-textarea {
+  width: 100%;
+  padding: var(--space-3);
+  background: var(--color-paper);
+  color: var(--color-ink);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  font: 400 var(--text-sm)/1.5 var(--font-sans);
+  resize: vertical;
+}
+
+.prompt-hint {
+  font: 400 11px var(--font-sans);
+  color: var(--color-muted);
+}
+
+.settings-actions {
+  display: flex;
+  justify-content: flex-end;
+}

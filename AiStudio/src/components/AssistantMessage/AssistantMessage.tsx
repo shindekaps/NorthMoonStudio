@@ -1,0 +1,113 @@
+import React, { useState } from "react";
+import { Copy, Check, RotateCw, ThumbsUp, ThumbsDown, Edit3 } from "lucide-react";
+import "./AssistantMessage.css";
+
+export interface AssistantMessageProps {
+  modelName?: string;
+  isStreaming?: boolean;
+  isLatest?: boolean;
+  children: React.ReactNode;
+  onRegenerate?: () => void;
+  onEdit?: () => void;
+  onFeedback?: (type: "good" | "needs_work") => void;
+}
+
+export const AssistantMessage: React.FC<AssistantMessageProps> = ({
+  modelName = "Assistant",
+  isStreaming = false,
+  isLatest = false,
+  children,
+  onRegenerate,
+  onEdit,
+  onFeedback,
+}) => {
+  const [copied, setCopied] = useState(false);
+  const [feedback, setFeedback] = useState<"good" | "needs_work" | null>(null);
+
+  const handleCopy = () => {
+    // In a real app, copy plain text from ref
+    navigator.clipboard?.writeText(typeof children === "string" ? children : "");
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+
+  const handleFeedback = (type: "good" | "needs_work") => {
+    const next = feedback === type ? null : type;
+    setFeedback(next);
+    if (next) onFeedback?.(next);
+  };
+
+  return (
+    <div className={`msg msg-assistant-wrapper ${isLatest ? "latest" : ""}`}>
+      <div className="msg-assistant-name">{modelName}</div>
+
+      <div className="msg-assistant">
+        {children}
+        {isStreaming && <span className="caret" aria-hidden="true" />}
+      </div>
+
+      <div className="msg-toolbar">
+        <button
+          type="button"
+          className="toolbar-btn"
+          onClick={handleCopy}
+          aria-label={copied ? "Copied" : "Copy answer"}
+          title={copied ? "Copied" : "Copy"}
+        >
+          {copied ? <Check size={14} /> : <Copy size={14} />}
+          <span>{copied ? "Copied" : "Copy"}</span>
+        </button>
+
+        {onRegenerate && (
+          <button
+            type="button"
+            className="toolbar-btn"
+            onClick={onRegenerate}
+            aria-label="Regenerate response"
+            title="Regenerate"
+          >
+            <RotateCw size={14} />
+            <span>Regenerate</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          className={`toolbar-btn feedback-good ${feedback === "good" ? "selected" : ""}`}
+          aria-pressed={feedback === "good"}
+          onClick={() => handleFeedback("good")}
+          aria-label="Good answer"
+          title="Good answer"
+        >
+          <ThumbsUp size={14} />
+          <span>Good</span>
+        </button>
+
+        <button
+          type="button"
+          className={`toolbar-btn feedback-needs ${feedback === "needs_work" ? "selected" : ""}`}
+          aria-pressed={feedback === "needs_work"}
+          onClick={() => handleFeedback("needs_work")}
+          aria-label="Needs work"
+          title="Needs work"
+        >
+          <ThumbsDown size={14} />
+          <span>Needs work</span>
+        </button>
+
+        {onEdit && (
+          <button
+            type="button"
+            className="toolbar-btn"
+            onClick={onEdit}
+            aria-label="Edit answer"
+            title="Edit answer"
+          >
+            <Edit3 size={14} />
+            <span>Edit answer</span>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};

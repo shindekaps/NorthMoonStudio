@@ -1,0 +1,167 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { DatabaseService } from '../database/database.service';
+import { OllamaService } from '../ollama/ollama.service';
+import { VectorStoreService, type VectorChunkRecord } from './vector-store.service';
+import { PDFParse } from 'pdf-parse';
+
+export interface UploadedFileType {
+  fieldname: string;
+  originalname: string;
+  encoding: string;
+  mimetype: string;
+  buffer: Buffer;
+  size: number;
+}
+
+export interface DocumentDto {
+  id: string;
+  name: string;
+  size: string;
+  uploadDate: string;
+  status: string;
+  pages: number;
+}
+
+export interface SearchCitation {
+  index: number;
+  source: string;
+  page: number;
+  excerpt: string;
+  distance?: number;
+}
+
+@Injectable()
+export class DocumentsService {
+  private readonly logger = new Logger(DocumentsService.name);
+
+  constructor(
+    private readonly databaseService: DatabaseService,
+    private readonly ollamaService: OllamaService,
+    private readonly vectorStoreService: VectorStoreService,
+  ) {}
+
+  getAll(): DocumentDto[] {
+    const db = this.databaseService.getDb();
+    const docs = db.prepare('SELECT * FROM documents ORDER BY upload_date DESC').all() as any[];
+    return docs.map((doc) => ({
+      id: doc.id,
+      name: doc.name,
+      size: doc.size,
+      uploadDate: doc.upload_date,
+      status: doc.status,
+      pages: doc.pages,
+    }));
+  }
+
+  async processAndSavePdf(file: UploadedFileType): Promise<DocumentDto> {
+    const db = this.databaseService.getDb();
+    const docId = `doc-${Date.now()}`;
+    const fileSize = `${(file.size / (1024 * 1024)).toFixed(1)} MB`;
+    const now = new Date().toISOString();
+
+    let pageCount = 1;
+    const extractedChunks: Array<{ page: number; text: string }> = [];
+
+    try {
+      const parser = new PDFParse(new Uint8Array(file.buffer));
+      const textResult = await parser.getText();
+      pageCount = textResult.total || 1;
+
+      if (Array.isArray(textResult.pages) && textResult.pages.length > 0) {
+        for (let pIdx = 0; pIdx < textResult.pages.length; pIdx++) {
+          const pageObj = textResult.pages[pIdx];
+          const pageText = (pageObj.text || '').replace(/\s+/g, ' ').trim();
+          if (!pageText) continue;
+
+          // Split page into ~350 character chunks preserving sentence boundaries
+          const sentences = pageText.split(/(?<=[.?!])\s+/);
+          let current = '';
+
+          for (const s of sentences) {
+            if ((current + ' ' + s).length > 350 && current) {
+              extractedChunks.push({ page: pIdx + 1, text: current.trim() });
+              current = s;
+            } else {
+              current += (current ? ' ' : '') + s;
+            }
+          }
+          if (current.trim()) {
+            extractedChunks.push({ page: pIdx + 1, text: current.trim() });
+          }
+        }
+      }
+    } catch (err: any) {
+      this.logger.error(`Error parsing PDF ${file.originalname}: ${err.message}`);
+      throw new Error(`Failed to extract text from PDF: ${err.message}`);
+    }
+
+    if (extractedChunks.length === 0) {
+      throw new Error(`No extractable text found in PDF: ${file.originalname}`);
+    }
+
+    // 1. Compute real 768-dimensional embeddings via Ollama nomic-embed-text
+    this.logger.log(`Generating embeddings for ${extractedChunks.length} chunks via nomic-embed-text...`);
+    const vectorRecords: VectorChunkRecord[] = [];
+
+    for (let idx = 0; idx < extractedChunks.length; idx++) {
+      const chunk = extractedChunks[idx];
+      const vector = await this.ollamaService.generateEmbedding(chunk.text, 'nomic-embed-text');
+      vectorRecords.push({
+        id: `chk-${docId}-${idx + 1}`,
+        documentId: docId,
+        documentName: file.originalname,
+        page: chunk.page,
+        text: chunk.text,
+        vector,
+      });
+    }
+
+    // 2. Insert vectors into LanceDB
+    await this.vectorStoreService.addChunks(vectorRecords);
+
+    // 3. Insert metadata into SQLite
+    db.prepare(`
+      INSERT INTO documents (id, name, size, upload_date, status, pages)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(docId, file.originalname, fileSize, now, 'indexed', pageCount);
+
+    return {
+      id: docId,
+      name: file.originalname,
+      size: fileSize,
+      uploadDate: now,
+      status: 'indexed',
+      pages: pageCount,
+    };
+  }
+
+  async delete(id: string): Promise<void> {
+    const db = this.databaseService.getDb();
+    db.prepare('DELETE FROM documents WHERE id = ?').run(id);
+    await this.vectorStoreService.deleteByDocumentId(id);
+  }
+
+  async search(query: string, limit = 3): Promise<SearchCitation[]> {
+    const cleanQuery = query.trim();
+    if (!cleanQuery) return [];
+
+    try {
+      // 1. Generate query embedding with nomic-embed-text
+      const queryVector = await this.ollamaService.generateEmbedding(cleanQuery, 'nomic-embed-text');
+
+      // 2. Query LanceDB vector index
+      const results = await this.vectorStoreService.search(queryVector, limit);
+
+      return results.map((r, idx) => ({
+        index: idx + 1,
+        source: r.documentName,
+        page: r.page,
+        excerpt: r.text,
+        distance: r.distance,
+      }));
+    } catch (err: any) {
+      this.logger.error(`Search error: ${err.message}`);
+      return [];
+    }
+  }
+}

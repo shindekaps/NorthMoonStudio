@@ -1,0 +1,220 @@
+import type {
+  Conversation,
+  DocumentItem,
+  MemoryRule,
+  FeedbackLogItem,
+  Citation,
+  ToolCall,
+} from "../types";
+
+const API_BASE = "/api";
+
+export const apiService = {
+  async isBackendAvailable(): Promise<boolean> {
+    try {
+      const res = await fetch(`${API_BASE}/models`, { method: "GET" });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  },
+
+  // Conversations
+  async getConversations(): Promise<Conversation[]> {
+    const res = await fetch(`${API_BASE}/conversations`);
+    if (!res.ok) throw new Error("Failed to fetch conversations");
+    return res.json();
+  },
+
+  async createConversation(data: { title?: string; model?: string; category?: string }): Promise<Conversation> {
+    const res = await fetch(`${API_BASE}/conversations`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    });
+    if (!res.ok) throw new Error("Failed to create conversation");
+    return res.json();
+  },
+
+  async deleteConversation(id: string): Promise<void> {
+    const res = await fetch(`${API_BASE}/conversations/${id}`, { method: "DELETE" });
+    if (!res.ok) throw new Error("Failed to delete conversation");
+  },
+
+  async updateConversation(id: string, updates: { title?: string; model?: string; category?: string }): Promise<void> {
+    const res = await fetch(`${API_BASE}/conversations/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(updates),
+    });
+    if (!res.ok) throw new Error("Failed to update conversation");
+  },
+
+  // Streaming Chat via NestJS SSE
+  async streamChat({
+    conversationId,
+    message,
+    model,
+    temperature,
+    systemPrompt,
+    signal,
+    onChunk,
+    onCitations,
+    onToolCall,
+    onDone,
+    onError,
+  }: {
+    conversationId: string;
+    message: string;
+    model?: string;
+    temperature?: number;
+    systemPrompt?: string;
+    signal?: AbortSignal;
+    onChunk: (delta: string) => void;
+    onCitations?: (citations: Citation[]) => void;
+    onToolCall?: (tool: ToolCall) => void;
+    onDone: () => void;
+    onError: (err: Error) => void;
+  }) {
+    try {
+      const response = await fetch(`${API_BASE}/chat/stream`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          conversationId,
+          message,
+          model,
+          temperature,
+          systemPrompt,
+        }),
+        signal,
+      });
+
+      if (!response.ok || !response.body) {
+        throw new Error(`Chat stream error: ${response.statusText}`);
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n\n");
+        buffer = lines.pop() || "";
+
+        for (const line of lines) {
+          const trimmed = line.replace(/^data:\s*/, "").trim();
+          if (!trimmed) continue;
+
+          try {
+            const event = JSON.parse(trimmed);
+            if (event.type === "chunk" && event.delta) {
+              onChunk(event.delta);
+            } else if (event.type === "citations" && event.citations) {
+              onCitations?.(event.citations);
+            } else if (event.type === "tool_call" && event.tool) {
+              onToolCall?.(event.tool);
+            } else if (event.type === "done") {
+              onDone();
+              return;
+            } else if (event.type === "error") {
+              onError(new Error(event.error));
+              return;
+            }
+          } catch {
+            // Partial JSON
+          }
+        }
+      }
+
+      onDone();
+    } catch (err: any) {
+      if (err.name === "AbortError") {
+        onDone();
+        return;
+      }
+      onError(err);
+    }
+  },
+
+  // Documents
+  async getDocuments(): Promise<DocumentItem[]> {
+    const res = await fetch(`${API_BASE}/documents`);
+    if (!res.ok) throw new Error("Failed to fetch documents");
+    return res.json();
+  },
+
+  async uploadDocument(file: File): Promise<DocumentItem> {
+    const formData = new FormData();
+    formData.append("file", file);
+
+    const res = await fetch(`${API_BASE}/documents/upload`, {
+      method: "POST",
+      body: formData,
+    });
+    if (!res.ok) throw new Error("Failed to upload document");
+    return res.json();
+  },
+
+  async deleteDocument(id: string): Promise<void> {
+    const res = await fetch(`${API_BASE}/documents/${id}`, { method: "DELETE" });
+    if (!res.ok) throw new Error("Failed to delete document");
+  },
+
+  // Memory
+  async getMemoryRules(): Promise<MemoryRule[]> {
+    const res = await fetch(`${API_BASE}/memory`);
+    if (!res.ok) throw new Error("Failed to fetch memory rules");
+    return res.json();
+  },
+
+  async createMemoryRule(rule: string): Promise<MemoryRule> {
+    const res = await fetch(`${API_BASE}/memory`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rule }),
+    });
+    if (!res.ok) throw new Error("Failed to create memory rule");
+    return res.json();
+  },
+
+  async toggleMemoryRule(id: string): Promise<{ id: string; enabled: boolean }> {
+    const res = await fetch(`${API_BASE}/memory/${id}/toggle`, { method: "PATCH" });
+    if (!res.ok) throw new Error("Failed to toggle memory rule");
+    return res.json();
+  },
+
+  async deleteMemoryRule(id: string): Promise<void> {
+    const res = await fetch(`${API_BASE}/memory/${id}`, { method: "DELETE" });
+    if (!res.ok) throw new Error("Failed to delete memory rule");
+  },
+
+  // Feedback
+  async getFeedbackLogs(): Promise<FeedbackLogItem[]> {
+    const res = await fetch(`${API_BASE}/feedback`);
+    if (!res.ok) throw new Error("Failed to fetch feedback");
+    return res.json();
+  },
+
+  async createFeedback(data: any): Promise<FeedbackLogItem> {
+    const res = await fetch(`${API_BASE}/feedback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    });
+    if (!res.ok) throw new Error("Failed to submit feedback");
+    return res.json();
+  },
+
+  async toggleFeedbackApproved(id: string | number): Promise<void> {
+    await fetch(`${API_BASE}/feedback/${id}/approve`, { method: "PATCH" });
+  },
+
+  async toggleFeedbackSensitive(id: string | number): Promise<void> {
+    await fetch(`${API_BASE}/feedback/${id}/sensitive`, { method: "PATCH" });
+  },
+};
