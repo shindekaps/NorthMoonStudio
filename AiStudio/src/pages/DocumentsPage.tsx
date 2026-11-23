@@ -15,7 +15,7 @@ export interface DocumentsPageProps {
 }
 
 export const DocumentsPage: React.FC<DocumentsPageProps> = ({
-  documents,
+  documents = [],
   onDocumentsChange,
 }) => {
   const [isUploading, setIsUploading] = useState(false);
@@ -149,7 +149,8 @@ export const DocumentsPage: React.FC<DocumentsPageProps> = ({
                 </div>
                 <div className="col-size">{doc.size}</div>
                 <div className="col-pages">
-                  {doc.pages} pages &bull; {doc.chunks.length} chunks
+                  {doc.pages} {doc.pages === 1 ? "page" : "pages"}
+                  {doc.chunks && doc.chunks.length > 0 ? ` • ${doc.chunks.length} chunks` : ""}
                 </div>
                 <div className="col-status">
                   <StatusBadge
