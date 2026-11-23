@@ -5,6 +5,11 @@ export interface OllamaModelInfo {
   name: string;
   purpose: string;
   size?: number;
+  parameterSize?: string;
+  quantization?: string;
+  family?: string;
+  capabilities: string[];
+  isChatModel: boolean;
   isLoaded: boolean;
 }
 
@@ -21,19 +26,39 @@ export class OllamaService {
       }
       const data = await res.json();
       if (Array.isArray(data.models)) {
-        const models: OllamaModelInfo[] = data.models.map((m: any) => ({
-          id: m.name,
-          name: m.name,
-          purpose: m.name.includes('embed')
-            ? 'Text embeddings model'
-            : m.name.includes('coder')
-            ? 'Coding specialist'
-            : m.name.includes('gemma')
-            ? 'Multimodal & vision'
-            : 'General chat & reasoning',
-          size: m.size,
-          isLoaded: true,
-        }));
+        const models: OllamaModelInfo[] = data.models.map((m: any) => {
+          const caps: string[] = Array.isArray(m.capabilities) ? m.capabilities : [];
+          const name = (m.name || '').toLowerCase();
+          const isEmbedOnly = (caps.includes('embedding') && !caps.includes('completion')) || name.includes('embed');
+          const isChatModel = !isEmbedOnly;
+          const paramSize = m.details?.parameter_size ? ` (${m.details.parameter_size})` : '';
+
+          let purpose = 'General chat & reasoning';
+          if (isEmbedOnly) {
+            purpose = 'Text embeddings (RAG vector index)';
+          } else if (name.includes('coder') || name.includes('code')) {
+            purpose = `Code & software engineering${paramSize}`;
+          } else if (caps.includes('vision') || name.includes('vision') || name.includes('gemma')) {
+            purpose = `Vision & multimodal${paramSize}`;
+          } else if (caps.includes('thinking')) {
+            purpose = `Reasoning & thinking${paramSize}`;
+          } else if (m.details?.parameter_size) {
+            purpose = `General assistant${paramSize}`;
+          }
+
+          return {
+            id: m.name,
+            name: m.name,
+            purpose,
+            size: m.size,
+            parameterSize: m.details?.parameter_size,
+            quantization: m.details?.quantization_level,
+            family: m.details?.family,
+            capabilities: caps,
+            isChatModel,
+            isLoaded: true,
+          };
+        });
         return { models, isConnected: true };
       }
       return { models: [], isConnected: true };

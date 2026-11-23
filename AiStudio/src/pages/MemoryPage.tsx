@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import type { MemoryRule } from "../types";
 import { storageService } from "../services/storage";
+import { apiService } from "../services/api";
 import { Button } from "../components/button/Button";
 import { TextInput } from "../components/TextInput/TextInput";
 import { Plus, Trash2, CheckCircle2 } from "lucide-react";
@@ -21,13 +22,15 @@ export const MemoryPage: React.FC<MemoryPageProps> = ({
 }) => {
   const [newRule, setNewRule] = useState("");
 
-  const handleAddRule = (e: React.FormEvent) => {
+  const handleAddRule = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newRule.trim()) return;
 
+    const ruleText = newRule.trim();
+    const tempId = `mem-${Date.now()}`;
     const ruleItem: MemoryRule = {
-      id: `mem-${Date.now()}`,
-      rule: newRule.trim(),
+      id: tempId,
+      rule: ruleText,
       createdAt: new Date().toISOString(),
       enabled: true,
     };
@@ -36,20 +39,41 @@ export const MemoryPage: React.FC<MemoryPageProps> = ({
     onRulesChange(next);
     storageService.saveMemoryRules(next);
     setNewRule("");
+
+    try {
+      const saved = await apiService.createMemoryRule(ruleText);
+      if (saved?.id) {
+        const synced = next.map((r) => (r.id === tempId ? saved : r));
+        onRulesChange(synced);
+        storageService.saveMemoryRules(synced);
+      }
+    } catch {
+      // Offline fallback
+    }
   };
 
-  const handleDeleteRule = (id: string) => {
+  const handleDeleteRule = async (id: string) => {
     const next = memoryRules.filter((r) => r.id !== id);
     onRulesChange(next);
     storageService.saveMemoryRules(next);
+    try {
+      await apiService.deleteMemoryRule(id);
+    } catch {
+      // Offline fallback
+    }
   };
 
-  const handleToggleRule = (id: string) => {
+  const handleToggleRule = async (id: string) => {
     const next = memoryRules.map((r) =>
       r.id === id ? { ...r, enabled: !r.enabled } : r,
     );
     onRulesChange(next);
     storageService.saveMemoryRules(next);
+    try {
+      await apiService.toggleMemoryRule(id);
+    } catch {
+      // Offline fallback
+    }
   };
 
   return (

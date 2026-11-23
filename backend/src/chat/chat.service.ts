@@ -90,18 +90,18 @@ export class ChatService {
     };
   }
 
-  createConversation(title = 'New chat', model = 'qwen2.5-coder:7b', category = 'Today'): ConversationDto {
+  createConversation(id?: string, title = 'New chat', model = 'qwen2.5-coder:7b', category = 'Today'): ConversationDto {
     const db = this.databaseService.getDb();
-    const id = `conv-${Date.now()}`;
+    const finalId = id || `conv-${Date.now()}`;
     const now = new Date().toISOString();
 
     db.prepare(`
-      INSERT INTO conversations (id, title, category, model, created_at, updated_at)
+      INSERT OR REPLACE INTO conversations (id, title, category, model, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?)
-    `).run(id, title, category, model, now, now);
+    `).run(finalId, title, category, model, now, now);
 
     return {
-      id,
+      id: finalId,
       title,
       category,
       model,
@@ -155,6 +155,12 @@ export class ChatService {
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
+
+    // Ensure conversation exists in DB
+    const existing = db.prepare('SELECT id FROM conversations WHERE id = ?').get(convId);
+    if (!existing) {
+      this.createConversation(convId, 'New chat', model, 'Today');
+    }
 
     // 1. Save User Message
     const userMsgId = `msg-${Date.now()}`;

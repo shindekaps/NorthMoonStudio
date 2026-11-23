@@ -124,7 +124,25 @@ export function App() {
           apiService.getMemoryRules(),
           apiService.getFeedbackLogs(),
         ]);
-        if (backendConvs.length > 0) setConversations(backendConvs);
+        if (backendConvs.length > 0) {
+          setConversations(backendConvs);
+          storageService.saveConversations(backendConvs);
+          if (!backendConvs.some((c) => c.id === activeConversationId)) {
+            setActiveConversationId(backendConvs[0].id);
+            storageService.setActiveConversationId(backendConvs[0].id);
+          }
+        } else {
+          // Initialize first conversation in backend DB
+          const initConv = await apiService.createConversation({
+            title: "New chat",
+            model: settings.defaultModel || "qwen2.5-coder:7b",
+            category: "Today",
+          });
+          setConversations([initConv]);
+          setActiveConversationId(initConv.id);
+          storageService.saveConversations([initConv]);
+          storageService.setActiveConversationId(initConv.id);
+        }
         if (backendDocs.length > 0) setDocuments(backendDocs);
         if (backendRules.length > 0) setMemoryRules(backendRules);
         if (backendFeedback.length > 0) setFeedbackLogs(backendFeedback);
@@ -135,17 +153,50 @@ export function App() {
   };
 
   const loadModels = async () => {
-    const { models: loadedModels, isConnected } = await ollamaService.fetchModels();
-    setModels(loadedModels);
-    setIsOllamaConnected(isConnected);
+    try {
+      const backendRes = await apiService.getModels();
+      let rawModels: OllamaModel[] = [];
+      let isConnected = false;
 
-    if (!isConnected) {
-      showToast(
-        "info",
-        "Can't reach Ollama on :11434. Running with local simulated responses.",
-        "Retry",
-        () => loadModels(),
+      if (backendRes.isConnected && backendRes.models.length > 0) {
+        rawModels = backendRes.models;
+        isConnected = true;
+      } else {
+        const directRes = await ollamaService.fetchModels();
+        rawModels = directRes.models;
+        isConnected = directRes.isConnected;
+      }
+
+      setIsOllamaConnected(isConnected);
+
+      // Only chat models in model selector (filter out pure embedding models like nomic-embed-text)
+      const chatModels = rawModels.filter(
+        (m) => m.isChatModel !== false && !m.name.includes("embed"),
       );
+
+      setModels(chatModels);
+
+      if (chatModels.length > 0 && activeConversation) {
+        if (!chatModels.some((m) => m.id === activeConversation.model)) {
+          const firstModel = chatModels[0].id;
+          const updated = { ...activeConversation, model: firstModel };
+          setConversations((prev) =>
+            prev.map((c) => (c.id === updated.id ? updated : c)),
+          );
+          storageService.saveConversations(conversations);
+        }
+      }
+
+      if (!isConnected) {
+        showToast(
+          "warning",
+          "Can't reach Ollama on :11434. Make sure 'ollama serve' is running.",
+          "Retry",
+          () => loadModels(),
+        );
+      }
+    } catch (err: any) {
+      console.error("Failed to load models:", err);
     }
   };
 
@@ -200,13 +251,14 @@ export function App() {
   };
 
   // New Chat
-  const handleNewChat = () => {
+  const handleNewChat = async () => {
     const newId = `conv-${Date.now()}`;
+    const model = activeConversation?.model || settings.defaultModel || "qwen2.5-coder:7b";
     const newConv: Conversation = {
       id: newId,
       title: "New chat",
       category: "Today",
-      model: settings.defaultModel || "qwen2.5-coder:7b",
+      model,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       messages: [],
@@ -219,6 +271,17 @@ export function App() {
     storageService.setActiveConversationId(newId);
     setActiveTab("chat");
     setIsMobileMenuOpen(false);
+
+    try {
+      await apiService.createConversation({
+        id: newId,
+        title: "New chat",
+        model,
+        category: "Today",
+      });
+    } catch {
+      // Offline fallback
+    }
   };
 
   // Auto-scroll logic (scroll only if within 80px from bottom)
@@ -256,18 +319,6 @@ export function App() {
       updatedTitle = text.length > 36 ? text.slice(0, 36) + "..." : text;
     }
 
-    // Step 1: Detect Tool Execution
-    const detectedTool = toolsService.detectToolCall(text);
-    if (detectedTool && detectedTool.requiresApproval) {
-      setPendingToolApproval(detectedTool);
-    }
-
-    // Step 2: Check RAG Documents for Relevant Citations
-    const citations: Citation[] = ragService.searchDocuments(text, documents);
-    if (citations.length > 0) {
-      setIsSourcesOpen(true);
-    }
-
     // Prepare Assistant Message placeholder
     const assistantMsgId = `msg-${Date.now() + 1}`;
     const assistantMessage: Message = {
@@ -275,8 +326,6 @@ export function App() {
       role: "assistant",
       content: "",
       timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-      citations: citations.length > 0 ? citations : undefined,
-      toolCalls: detectedTool && !detectedTool.requiresApproval ? [detectedTool] : undefined,
     };
 
     const nextMessages = [...activeConversation.messages, userMessage, assistantMessage];
@@ -300,7 +349,97 @@ export function App() {
     setIsStreaming(true);
     abortControllerRef.current = new AbortController();
 
-    // Prepare context + memory injection
+    const isBackend = await apiService.isBackendAvailable();
+
+    if (isBackend) {
+      let streamedContent = "";
+      await apiService.streamChat({
+        conversationId: activeConversation.id,
+        message: text.trim(),
+        model: activeConversation.model || settings.defaultModel,
+        temperature: settings.temperature,
+        systemPrompt: settings.systemPrompt,
+        signal: abortControllerRef.current.signal,
+        onChunk: (delta: string) => {
+          streamedContent += delta;
+          setConversations((prev) =>
+            prev.map((c) => {
+              if (c.id !== updatedConv.id) return c;
+              const msgs = c.messages.map((m) =>
+                m.id === assistantMsgId ? { ...m, content: streamedContent } : m,
+              );
+              return { ...c, messages: msgs };
+            }),
+          );
+          if (!showScrollBottom) {
+            scrollToBottom(true);
+          }
+        },
+        onCitations: (citationsList) => {
+          if (citationsList && citationsList.length > 0) {
+            setIsSourcesOpen(true);
+            setConversations((prev) =>
+              prev.map((c) => {
+                if (c.id !== updatedConv.id) return c;
+                const msgs = c.messages.map((m) =>
+                  m.id === assistantMsgId ? { ...m, citations: citationsList } : m,
+                );
+                return { ...c, messages: msgs };
+              }),
+            );
+          }
+        },
+        onToolCall: (tool) => {
+          setConversations((prev) =>
+            prev.map((c) => {
+              if (c.id !== updatedConv.id) return c;
+              const msgs = c.messages.map((m) =>
+                m.id === assistantMsgId ? { ...m, toolCalls: [tool] } : m,
+              );
+              return { ...c, messages: msgs };
+            }),
+          );
+        },
+        onDone: () => {
+          setIsStreaming(false);
+          abortControllerRef.current = null;
+          // Refresh conversations from backend SQLite database
+          apiService.getConversations().then((backendConvs) => {
+            if (backendConvs && backendConvs.length > 0) {
+              setConversations(backendConvs);
+              storageService.saveConversations(backendConvs);
+            }
+          }).catch(() => {});
+        },
+        onError: (err) => {
+          setIsStreaming(false);
+          abortControllerRef.current = null;
+          showToast("error", err.message);
+        },
+      });
+      return;
+    }
+
+    // Client-side fallback if backend is offline
+    const detectedTool = toolsService.detectToolCall(text);
+    if (detectedTool && detectedTool.requiresApproval) {
+      setPendingToolApproval(detectedTool);
+    }
+
+    const citations: Citation[] = ragService.searchDocuments(text, documents);
+    if (citations.length > 0) {
+      setIsSourcesOpen(true);
+      setConversations((prev) =>
+        prev.map((c) => {
+          if (c.id !== updatedConv.id) return c;
+          const msgs = c.messages.map((m) =>
+            m.id === assistantMsgId ? { ...m, citations } : m,
+          );
+          return { ...c, messages: msgs };
+        }),
+      );
+    }
+
     const activeRules = settings.memoryEnabled
       ? memoryRules.filter((r) => r.enabled).map((r) => r.rule)
       : [];
@@ -319,7 +458,7 @@ export function App() {
       .slice(0, -1)
       .map((m) => ({ role: m.role, content: m.content }));
 
-    let streamedContent = "";
+    let clientStreamedContent = "";
 
     await ollamaService.streamChat({
       model: activeConversation.model || settings.defaultModel,
@@ -328,12 +467,12 @@ export function App() {
       temperature: settings.temperature,
       signal: abortControllerRef.current.signal,
       onChunk: (delta: string) => {
-        streamedContent += delta;
+        clientStreamedContent += delta;
         setConversations((prev) =>
           prev.map((c) => {
             if (c.id !== updatedConv.id) return c;
             const msgs = c.messages.map((m) =>
-              m.id === assistantMsgId ? { ...m, content: streamedContent } : m,
+              m.id === assistantMsgId ? { ...m, content: clientStreamedContent } : m,
             );
             return { ...c, messages: msgs };
           }),
@@ -346,7 +485,6 @@ export function App() {
         setIsStreaming(false);
         abortControllerRef.current = null;
 
-        // If tool was non-consequential (calculator), resolve it
         if (detectedTool && !detectedTool.requiresApproval) {
           toolsService.definitions.calculator
             .execute(detectedTool.args as any)
@@ -369,7 +507,6 @@ export function App() {
             });
         }
 
-        // Persist final conversation state
         setConversations((latest) => {
           storageService.saveConversations(latest);
           return latest;
@@ -505,6 +642,27 @@ export function App() {
     storageService.saveFeedbackLog(feedbackEntry);
     setFeedbackLogs(storageService.getFeedbackLogs());
 
+    // Persist feedback to backend SQLite database for training data curation
+    apiService
+      .createFeedback({
+        conversationId: activeConversation.id,
+        messageId: msg.id,
+        model: activeConversation.model || settings.defaultModel,
+        systemPrompt: settings.systemPrompt,
+        userPrompt,
+        modelAnswer: msg.content,
+        rating,
+        correctedAnswer,
+      })
+      .then((saved) => {
+        if (saved?.id) {
+          setFeedbackLogs((prev) =>
+            prev.map((f) => (f.id === feedbackEntry.id ? { ...f, id: String(saved.id) } : f)),
+          );
+        }
+      })
+      .catch(() => {});
+
     // Update message state
     const nextMsgs = activeConversation.messages.map((m) =>
       m.id === messageId
@@ -621,6 +779,9 @@ export function App() {
                   const next = conversations.map((c) => (c.id === updated.id ? updated : c));
                   setConversations(next);
                   storageService.saveConversations(next);
+                  apiService
+                    .updateConversation(activeConversation.id, { model: m.id })
+                    .catch(() => {});
                 }}
               />
 

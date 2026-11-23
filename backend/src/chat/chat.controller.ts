@@ -30,8 +30,8 @@ export class ChatController {
   }
 
   @Post('conversations')
-  createConversation(@Body() body: { title?: string; model?: string; category?: string }) {
-    return this.chatService.createConversation(body.title, body.model, body.category);
+  createConversation(@Body() body: { id?: string; title?: string; model?: string; category?: string }) {
+    return this.chatService.createConversation(body.id, body.title, body.model, body.category);
   }
 
   @Get('conversations/:id')

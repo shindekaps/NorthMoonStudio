@@ -27,8 +27,8 @@ export class DocumentsController {
   }
 
   @Delete(':id')
-  delete(@Param('id') id: string) {
-    this.documentsService.delete(id);
+  async delete(@Param('id') id: string) {
+    await this.documentsService.delete(id);
     return { success: true, id };
   }
 

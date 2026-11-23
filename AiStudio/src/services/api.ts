@@ -19,6 +19,16 @@ export const apiService = {
     }
   },
 
+  async getModels(): Promise<{ models: any[]; isConnected: boolean }> {
+    try {
+      const res = await fetch(`${API_BASE}/models`);
+      if (!res.ok) throw new Error("Failed to fetch models from backend");
+      return res.json();
+    } catch {
+      return { models: [], isConnected: false };
+    }
+  },
+
   // Conversations
   async getConversations(): Promise<Conversation[]> {
     const res = await fetch(`${API_BASE}/conversations`);
@@ -26,7 +36,7 @@ export const apiService = {
     return res.json();
   },
 
-  async createConversation(data: { title?: string; model?: string; category?: string }): Promise<Conversation> {
+  async createConversation(data: { id?: string; title?: string; model?: string; category?: string }): Promise<Conversation> {
     const res = await fetch(`${API_BASE}/conversations`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

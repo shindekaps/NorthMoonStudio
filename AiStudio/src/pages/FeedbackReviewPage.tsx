@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import type { FeedbackLogItem } from "../types";
 import { Button } from "../components/button/Button";
+import { apiService } from "../services/api";
 import { Download, ThumbsUp, ThumbsDown, ShieldAlert, CheckSquare } from "lucide-react";
 import "./FeedbackReviewPage.css";
 
@@ -15,23 +16,42 @@ export const FeedbackReviewPage: React.FC<FeedbackReviewPageProps> = ({
 }) => {
   const [copiedNotification, setCopiedNotification] = useState(false);
 
-  const handleToggleApproved = (id: string) => {
+  const handleToggleApproved = async (id: string) => {
     const next = feedbackLogs.map((l) =>
       l.id === id ? { ...l, approvedForTraining: !l.approvedForTraining } : l,
     );
     onLogsChange(next);
     localStorage.setItem("myai_feedback_logs_v1", JSON.stringify(next));
+    try {
+      await apiService.toggleFeedbackApproved(id);
+    } catch {
+      // Offline fallback
+    }
   };
 
-  const handleToggleSensitive = (id: string) => {
+  const handleToggleSensitive = async (id: string) => {
     const next = feedbackLogs.map((l) =>
       l.id === id ? { ...l, containsSensitive: !l.containsSensitive } : l,
     );
     onLogsChange(next);
     localStorage.setItem("myai_feedback_logs_v1", JSON.stringify(next));
+    try {
+      await apiService.toggleFeedbackSensitive(id);
+    } catch {
+      // Offline fallback
+    }
   };
 
-  const handleExportJsonl = () => {
+  const handleExportJsonl = async () => {
+    // Check if backend is available for direct database export
+    const isBackend = await apiService.isBackendAvailable();
+    if (isBackend) {
+      window.open("/api/feedback/export", "_blank");
+      setCopiedNotification(true);
+      setTimeout(() => setCopiedNotification(false), 2000);
+      return;
+    }
+
     // Only rows where approved_for_training = true and contains_sensitive = false
     const validRows = feedbackLogs.filter(
       (item) => item.approvedForTraining && !item.containsSensitive,

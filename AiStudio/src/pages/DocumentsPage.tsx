@@ -5,6 +5,7 @@ import { Button } from "../components/button/Button";
 import type { DocumentItem } from "../types";
 import { ragService } from "../services/rag";
 import { storageService } from "../services/storage";
+import { apiService } from "../services/api";
 import { FileText, Trash2, Layers } from "lucide-react";
 import "./DocumentsPage.css";
 
@@ -54,37 +55,50 @@ export const DocumentsPage: React.FC<DocumentsPageProps> = ({
     storageService.saveDocuments(updated);
 
     try {
-      setUploadProgress(50);
-      const { pages, chunks } = await ragService.parsePdfFile(file);
-      setUploadProgress(90);
+      setUploadProgress(40);
+      const isBackend = await apiService.isBackendAvailable();
+      let savedDoc: DocumentItem;
 
-      setTimeout(() => {
-        const finalDocs = updated.map((d) =>
-          d.id === newDocId
-            ? {
-                ...d,
-                status: "indexed" as const,
-                pages,
-                chunks,
-              }
-            : d,
-        );
-        onDocumentsChange(finalDocs);
-        storageService.saveDocuments(finalDocs);
-        setIsUploading(false);
-        setUploadProgress(0);
-        setCurrentFile(null);
-      }, 500);
-    } catch {
-      setUploadError("Failed to extract text from PDF.");
+      if (isBackend) {
+        setUploadProgress(60);
+        // Real server-side PDF text extraction, nomic-embed-text vector embeddings, and LanceDB indexing
+        savedDoc = await apiService.uploadDocument(file);
+      } else {
+        // Local client fallback
+        const { pages, chunks } = await ragService.parsePdfFile(file);
+        savedDoc = {
+          ...newDoc,
+          status: "indexed" as const,
+          pages,
+          chunks,
+        };
+      }
+
+      setUploadProgress(100);
+      const finalDocs = updated.map((d) => (d.id === newDocId ? savedDoc : d));
+      onDocumentsChange(finalDocs);
+      storageService.saveDocuments(finalDocs);
+      setIsUploading(false);
+      setUploadProgress(0);
+      setCurrentFile(null);
+    } catch (err: any) {
+      setUploadError(err.message || "Failed to extract and index PDF.");
+      const cleaned = updated.filter((d) => d.id !== newDocId);
+      onDocumentsChange(cleaned);
+      storageService.saveDocuments(cleaned);
       setIsUploading(false);
     }
   };
 
-  const handleDelete = (id: string) => {
+  const handleDelete = async (id: string) => {
     const next = documents.filter((d) => d.id !== id);
     onDocumentsChange(next);
     storageService.saveDocuments(next);
+    try {
+      await apiService.deleteDocument(id);
+    } catch {
+      // offline fallback
+    }
   };
 
   return (
