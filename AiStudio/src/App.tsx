@@ -28,6 +28,8 @@ import { ollamaService, type OllamaModel } from "./services/ollama";
 import { ragService } from "./services/rag";
 import { toolsService } from "./services/tools";
 import { apiService } from "./services/api";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 
 // Pages
 import { DocumentsPage } from "./pages/DocumentsPage";
@@ -974,16 +976,34 @@ export function App() {
                         {/* Text Content */}
                         <div className="msg-text-formatted">
                           {message.content ? (
-                            message.content.split("\n\n").map((para, pIdx) => {
-                              // If block is code
-                              if (para.startsWith("```")) {
-                                const match = para.match(/```(\w*)\n([\s\S]*?)```/);
-                                const lang = match?.[1] || "python";
-                                const code = match?.[2] || para.replace(/```/g, "");
-                                return <CodeBlock key={pIdx} language={lang} code={code} />;
-                              }
-                              return <p key={pIdx}>{para}</p>;
-                            })
+                            <ReactMarkdown
+                              remarkPlugins={[remarkGfm]}
+                              components={{
+                                code({ className, children, ...props }: any) {
+                                  const match = /language-(\w+)/.exec(className || "");
+                                  const isMultiLine = String(children).includes("\n");
+                                  const isBlock = Boolean(match || isMultiLine);
+                                  if (isBlock) {
+                                    return (
+                                      <CodeBlock
+                                        language={match ? match[1] : "text"}
+                                        code={String(children).replace(/\n$/, "")}
+                                      />
+                                    );
+                                  }
+                                  return (
+                                    <code className={className} {...props}>
+                                      {children}
+                                    </code>
+                                  );
+                                },
+                                pre({ children }: any) {
+                                  return <>{children}</>;
+                                },
+                              }}
+                            >
+                              {message.content}
+                            </ReactMarkdown>
                           ) : isStreaming ? (
                             <span className="generating-hint">Thinking...</span>
                           ) : null}

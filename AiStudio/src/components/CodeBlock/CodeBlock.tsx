@@ -10,18 +10,21 @@ export interface CodeBlockProps {
 
 export const CodeBlock: React.FC<CodeBlockProps> = ({
   language = "python",
-  code,
+  code = "",
   maxLinesBeforeCollapse = 30,
 }) => {
   const [copied, setCopied] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
 
-  const lines = code.trim().split("\n");
+  const cleanLang = (language || "code").replace(/^language-/, "").toLowerCase();
+  const rawCode = typeof code === "string" ? code : String(code || "");
+  const lines = rawCode.trim().split("\n");
   const isLong = lines.length > maxLinesBeforeCollapse;
-  const displayedCode = isLong && !isExpanded ? lines.slice(0, maxLinesBeforeCollapse).join("\n") : code;
+  const displayedCode =
+    isLong && !isExpanded ? lines.slice(0, maxLinesBeforeCollapse).join("\n") : rawCode;
 
   const handleCopy = () => {
-    navigator.clipboard?.writeText(code);
+    navigator.clipboard?.writeText(rawCode);
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   };
@@ -29,7 +32,7 @@ export const CodeBlock: React.FC<CodeBlockProps> = ({
   return (
     <div className="codeblock">
       <div className="codeblock-head">
-        <span className="codeblock-lang">{language}</span>
+        <span className="codeblock-lang">{cleanLang}</span>
         <button
           type="button"
           className="codeblock-copy-btn"

@@ -53,6 +53,17 @@
   color: var(--color-code-text);
 }
 
+.codeblock-pre code {
+  background: transparent !important;
+  color: var(--color-code-text) !important;
+  padding: 0 !important;
+  border-radius: 0 !important;
+  border: none !important;
+  font: inherit !important;
+  display: block;
+  white-space: pre;
+}
+
 .codeblock-collapse-btn {
   display: flex;
   align-items: center;

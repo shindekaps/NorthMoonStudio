@@ -54,11 +54,18 @@
   margin-bottom: 0.35em;
 }
 
-.msg-assistant code {
+.msg-assistant :not(pre) > code {
   background: var(--color-sunken);
-  font: 400 0.92em var(--font-mono);
-  padding: 0.1em 0.35em;
+  color: var(--color-ink);
+  font: 400 0.9em var(--font-mono);
+  padding: 0.15em 0.35em;
   border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+}
+
+.msg-assistant strong {
+  font-weight: 600;
+  color: var(--color-ink);
 }
 
 .msg-assistant a {
