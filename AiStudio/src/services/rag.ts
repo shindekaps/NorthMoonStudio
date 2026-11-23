@@ -86,7 +86,7 @@ export const ragService = {
     }> = [];
 
     for (const doc of documents) {
-      if (doc.status !== "indexed") continue;
+      if (doc.status !== "indexed" || !doc.chunks || !Array.isArray(doc.chunks)) continue;
 
       for (const chunk of doc.chunks) {
         const chunkLower = chunk.text.toLowerCase();

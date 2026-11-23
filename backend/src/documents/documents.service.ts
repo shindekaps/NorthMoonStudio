@@ -53,6 +53,87 @@ export class DocumentsService {
     }));
   }
 
+  async getStats() {
+    const db = this.databaseService.getDb();
+    const docCountRow = db.prepare('SELECT COUNT(*) as count FROM documents').get() as any;
+    const chunkCount = await this.vectorStoreService.getChunkCount();
+    return {
+      totalDocuments: docCountRow?.count || 0,
+      totalChunks: chunkCount,
+      embeddingModel: 'nomic-embed-text:latest',
+      embeddingDimension: 768,
+      vectorStore: 'LanceDB (Native Disk ANN)',
+      storagePath: 'backend/data/lancedb',
+      activeGrounding: true,
+    };
+  }
+
+  async processAndSaveText(title: string, content: string): Promise<DocumentDto> {
+    const cleanTitle = (title || 'Technical Notes').trim();
+    const fileName = cleanTitle.endsWith('.md') || cleanTitle.endsWith('.txt') ? cleanTitle : `${cleanTitle}.md`;
+    const cleanText = (content || '').trim();
+    if (!cleanText) {
+      throw new Error('Text content cannot be empty.');
+    }
+
+    const db = this.databaseService.getDb();
+    const docId = `doc-${Date.now()}`;
+    const bytes = Buffer.byteLength(cleanText, 'utf8');
+    const fileSize = `${(bytes / 1024).toFixed(1)} KB`;
+    const now = new Date().toISOString();
+
+    // Split text into ~350 character chunks preserving sentence boundaries
+    const sentences = cleanText.split(/(?<=[.?!])\s+/);
+    const extractedChunks: Array<{ page: number; text: string }> = [];
+    let current = '';
+
+    for (const s of sentences) {
+      if ((current + ' ' + s).length > 350 && current) {
+        extractedChunks.push({ page: 1, text: current.trim() });
+        current = s;
+      } else {
+        current += (current ? ' ' : '') + s;
+      }
+    }
+    if (current.trim()) {
+      extractedChunks.push({ page: 1, text: current.trim() });
+    }
+
+    if (extractedChunks.length === 0) {
+      extractedChunks.push({ page: 1, text: cleanText });
+    }
+
+    const vectorRecords: VectorChunkRecord[] = [];
+    for (let idx = 0; idx < extractedChunks.length; idx++) {
+      const chunk = extractedChunks[idx];
+      const vector = await this.ollamaService.generateEmbedding(chunk.text, 'nomic-embed-text');
+      vectorRecords.push({
+        id: `chk-${docId}-${idx + 1}`,
+        documentId: docId,
+        documentName: fileName,
+        page: 1,
+        text: chunk.text,
+        vector,
+      });
+    }
+
+    await this.vectorStoreService.addChunks(vectorRecords);
+
+    db.prepare(`
+      INSERT INTO documents (id, name, size, upload_date, status, pages)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(docId, fileName, fileSize, now, 'indexed', 1);
+
+    return {
+      id: docId,
+      name: fileName,
+      size: fileSize,
+      uploadDate: now,
+      status: 'indexed',
+      pages: 1,
+    };
+  }
+
   async processAndSavePdf(file: UploadedFileType): Promise<DocumentDto> {
     const db = this.databaseService.getDb();
     const docId = `doc-${Date.now()}`;

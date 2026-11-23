@@ -170,6 +170,40 @@ export const apiService = {
     return res.json();
   },
 
+  async addTextDocument(title: string, content: string): Promise<DocumentItem> {
+    const res = await fetch(`${API_BASE}/documents/text`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title, content }),
+    });
+    if (!res.ok) throw new Error("Failed to index text document");
+    return res.json();
+  },
+
+  async getRagStats(): Promise<{
+    totalDocuments: number;
+    totalChunks: number;
+    embeddingModel: string;
+    embeddingDimension: number;
+    vectorStore: string;
+    storagePath: string;
+    activeGrounding: boolean;
+  }> {
+    const res = await fetch(`${API_BASE}/documents/stats`);
+    if (!res.ok) throw new Error("Failed to fetch RAG stats");
+    return res.json();
+  },
+
+  async searchRag(query: string): Promise<Citation[]> {
+    const res = await fetch(`${API_BASE}/documents/search`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query }),
+    });
+    if (!res.ok) throw new Error("Failed to search RAG index");
+    return res.json();
+  },
+
   async deleteDocument(id: string): Promise<void> {
     const res = await fetch(`${API_BASE}/documents/${id}`, { method: "DELETE" });
     if (!res.ok) throw new Error("Failed to delete document");

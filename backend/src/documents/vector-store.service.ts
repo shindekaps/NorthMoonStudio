@@ -89,4 +89,14 @@ export class VectorStoreService implements OnModuleInit {
       this.logger.error(`Error deleting vectors from LanceDB: ${err.message}`);
     }
   }
+
+  async getChunkCount(): Promise<number> {
+    const table = await this.getTable();
+    if (!table) return 0;
+    try {
+      return await table.countRows();
+    } catch {
+      return 0;
+    }
+  }
 }

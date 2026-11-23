@@ -20,6 +20,16 @@ export class DocumentsController {
     return this.documentsService.getAll();
   }
 
+  @Get('stats')
+  getStats() {
+    return this.documentsService.getStats();
+  }
+
+  @Post('text')
+  addTextDocument(@Body() body: { title: string; content: string }) {
+    return this.documentsService.processAndSaveText(body.title, body.content);
+  }
+
   @Post('upload')
   @UseInterceptors(FileInterceptor('file'))
   uploadFile(@UploadedFile() file: UploadedFileType) {

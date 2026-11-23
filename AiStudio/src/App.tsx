@@ -46,7 +46,6 @@ import {
   Layers,
   BookOpen,
   Menu,
-  FileText,
   Database,
   ThumbsUp,
   Settings as SettingsIcon,
@@ -740,8 +739,8 @@ export function App() {
               className={`topbar-nav-btn ${activeTab === "documents" ? "active" : ""}`}
               onClick={() => setActiveTab("documents")}
             >
-              <FileText size={14} />
-              <span>Documents ({documents.length})</span>
+              <Database size={14} />
+              <span>RAG Admin ({documents.length})</span>
             </button>
             <button
               type="button"
@@ -773,6 +772,17 @@ export function App() {
         <div className="topbar-right">
           {activeTab === "chat" && (
             <>
+              <button
+                type="button"
+                className="topbar-rag-pill"
+                onClick={() => setActiveTab("documents")}
+                title="Knowledge Base (LanceDB) is active across all conversations. Click to open RAG Admin."
+                aria-label="Knowledge Base Status"
+              >
+                <Database size={13} />
+                <span>RAG ({documents.length} docs)</span>
+              </button>
+
               <ModelSelector
                 models={models}
                 selectedModelId={activeConversation.model}
@@ -1048,6 +1058,7 @@ export function App() {
               <div className="composer-measure-wrap">
                 <Composer
                   isStreaming={isStreaming}
+                  placeholder="Ask anything (grounded in your knowledge base)..."
                   onSend={handleSendMessage}
                   onStop={handleStopStreaming}
                   onAttach={() => setActiveTab("documents")}

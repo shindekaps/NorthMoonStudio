@@ -4,7 +4,7 @@
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: var(--space-8);
+  gap: var(--space-6);
 }
 
 .documents-header {
@@ -19,9 +19,281 @@
 }
 
 .documents-subtitle {
-  font: 400 var(--text-sm) var(--font-sans);
+  font: 400 var(--text-sm) / 1.5 var(--font-sans);
   color: var(--color-muted);
   margin: 0;
+  max-width: 780px;
+}
+
+.documents-subtitle code {
+  background: var(--color-sunken);
+  padding: 0.1em 0.35em;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  color: var(--color-ink);
+}
+
+/* RAG Stats Banner */
+.rag-stats-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4);
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+
+.rag-stat-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.rag-stat-item .stat-icon {
+  color: var(--color-tide);
+  flex-shrink: 0;
+}
+
+.stat-text {
+  display: flex;
+  flex-direction: column;
+}
+
+.stat-label {
+  font: 500 var(--text-xs) var(--font-sans);
+  color: var(--color-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.stat-val {
+  font: 600 var(--text-sm) var(--font-sans);
+  color: var(--color-ink);
+}
+
+.rag-stat-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--color-success-soft);
+  color: var(--color-success);
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  font: 600 var(--text-xs) var(--font-sans);
+}
+
+.rag-stat-badge .active-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-success);
+  animation: pulse 2s infinite ease-in-out;
+}
+
+@keyframes pulse {
+  0% { transform: scale(0.9); opacity: 0.8; }
+  50% { transform: scale(1.2); opacity: 1; }
+  100% { transform: scale(0.9); opacity: 0.8; }
+}
+
+/* Action Mode Navigation Tabs */
+.rag-action-tabs {
+  display: flex;
+  gap: var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+  padding-bottom: var(--space-2);
+}
+
+.rag-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--color-muted);
+  font: 500 var(--text-sm) var(--font-sans);
+  cursor: pointer;
+  transition: all var(--dur-fast) var(--ease-out);
+}
+
+.rag-tab-btn:hover {
+  background: var(--color-sunken);
+  color: var(--color-ink);
+}
+
+.rag-tab-btn.active {
+  background: var(--color-surface);
+  border-color: var(--color-border);
+  color: var(--color-ink);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+/* Text / Markdown Ingestion Card */
+.rag-text-ingest-card,
+.rag-search-tester-card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.rag-card-header h3 {
+  font: 600 var(--text-base) var(--font-sans);
+  color: var(--color-ink);
+  margin: 0 0 var(--space-1);
+}
+
+.rag-card-header p {
+  font: 400 var(--text-xs) var(--font-sans);
+  color: var(--color-muted);
+  margin: 0;
+}
+
+.rag-card-header code {
+  background: var(--color-sunken);
+  padding: 0.1em 0.35em;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+}
+
+.rag-text-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.rag-text-textarea {
+  width: 100%;
+  background: var(--color-paper);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-3);
+  font: 400 var(--text-sm) var(--font-mono);
+  color: var(--color-ink);
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.rag-text-textarea:focus {
+  outline: 2px solid var(--color-tide);
+  outline-offset: -1px;
+}
+
+.rag-form-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* Search Tester */
+.rag-tester-form {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.rag-tester-form .text-input {
+  flex: 1;
+}
+
+.rag-tester-results {
+  margin-top: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  border-top: 1px solid var(--color-border);
+  padding-top: var(--space-3);
+}
+
+.rag-tester-results h4 {
+  font: 600 var(--text-xs) var(--font-sans);
+  color: var(--color-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin: 0;
+}
+
+.rag-results-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.rag-result-item {
+  background: var(--color-paper);
+  border: 1px solid var(--color-border);
+  border-left: 3px solid var(--color-saffron);
+  border-radius: var(--radius-sm);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.rag-result-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.rag-result-source {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font: 600 var(--text-xs) var(--font-sans);
+  color: var(--color-ink);
+}
+
+.rag-result-badge {
+  font: 500 var(--text-xs) var(--font-mono);
+  color: var(--color-saffron-ink);
+  background: var(--color-saffron-soft);
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+}
+
+.rag-result-excerpt {
+  font: 400 var(--text-sm) / 1.5 var(--font-serif);
+  color: var(--color-ink);
+  margin: 0;
+}
+
+.rag-no-matches {
+  padding: var(--space-4);
+  text-align: center;
+  color: var(--color-muted);
+  font: 400 var(--text-sm) var(--font-sans);
+}
+
+/* Documents Table */
+.documents-list-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.documents-list-header {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.documents-list-header h2 {
+  font: 600 var(--text-lg) var(--font-serif);
+  color: var(--color-ink);
+  margin: 0;
+}
+
+.documents-list-header .sub-hint {
+  font: 400 var(--text-xs) var(--font-sans);
+  color: var(--color-muted);
 }
 
 .documents-table {
