@@ -17,10 +17,15 @@ export interface FeedbackRecord {
   containsSensitive: boolean;
 }
 
+/**
+ * Stores user ratings and corrected assistant answers in SQLite
+ * and exports curated chat-completion training pairs as `train.jsonl`.
+ */
 @Injectable()
 export class FeedbackService {
   constructor(private readonly databaseService: DatabaseService) {}
 
+  /** Returns all feedback records ordered by creation time descending. */
   getAll(): FeedbackRecord[] {
     const db = this.databaseService.getDb();
     const rows = db.prepare('SELECT * FROM feedback ORDER BY created_at DESC').all() as any[];
@@ -41,6 +46,7 @@ export class FeedbackService {
     }));
   }
 
+  /** Records user feedback; positive ratings (`rating === 1`) are auto-approved for training. */
   create(data: {
     conversationId: string;
     messageId: string;
@@ -90,6 +96,7 @@ export class FeedbackService {
     };
   }
 
+  /** Toggles the `approved_for_training` flag for a feedback row. */
   toggleApproved(id: number): boolean {
     const db = this.databaseService.getDb();
     db.prepare('UPDATE feedback SET approved_for_training = 1 - approved_for_training WHERE id = ?').run(id);
@@ -97,6 +104,7 @@ export class FeedbackService {
     return Boolean(row?.approved_for_training);
   }
 
+  /** Toggles the `contains_sensitive` flag to exclude private rows from export. */
   toggleSensitive(id: number): boolean {
     const db = this.databaseService.getDb();
     db.prepare('UPDATE feedback SET contains_sensitive = 1 - contains_sensitive WHERE id = ?').run(id);
@@ -104,6 +112,7 @@ export class FeedbackService {
     return Boolean(row?.contains_sensitive);
   }
 
+  /** Serializes approved, non-sensitive feedback rows into newline-delimited JSONL for fine-tuning. */
   exportJsonl(): string {
     const db = this.databaseService.getDb();
     // Only rows where approved_for_training = 1 and contains_sensitive = 0 (Roadmap Page 9)

@@ -27,6 +27,10 @@ export interface ConversationDto {
   messages: ChatMessageDto[];
 }
 
+/**
+ * Manages conversation persistence in SQLite and orchestrates SSE chat streaming
+ * with optional tool execution, LanceDB RAG grounding, and memory rule injection.
+ */
 @Injectable()
 export class ChatService {
   constructor(
@@ -37,6 +41,7 @@ export class ChatService {
     private readonly toolsService: ToolsService,
   ) {}
 
+  /** Returns all conversations with their nested message histories. */
   getConversations(): ConversationDto[] {
     const db = this.databaseService.getDb();
     const convRows = db.prepare('SELECT * FROM conversations ORDER BY updated_at DESC').all() as any[];
@@ -64,6 +69,7 @@ export class ChatService {
     });
   }
 
+  /** Returns a single conversation and its messages, or `null` if not found. */
   getConversation(id: string): ConversationDto | null {
     const db = this.databaseService.getDb();
     const conv = db.prepare('SELECT * FROM conversations WHERE id = ?').get(id) as any;
@@ -90,6 +96,7 @@ export class ChatService {
     };
   }
 
+  /** Creates or replaces a conversation row in SQLite. */
   createConversation(id?: string, title = 'New chat', model = 'qwen2.5-coder:7b', category = 'Today'): ConversationDto {
     const db = this.databaseService.getDb();
     const finalId = id || `conv-${Date.now()}`;
@@ -111,12 +118,14 @@ export class ChatService {
     };
   }
 
+  /** Deletes a conversation and its associated messages from SQLite. */
   deleteConversation(id: string): void {
     const db = this.databaseService.getDb();
     db.prepare('DELETE FROM messages WHERE conversation_id = ?').run(id);
     db.prepare('DELETE FROM conversations WHERE id = ?').run(id);
   }
 
+  /** Updates conversation metadata (`title`, `model`, `category`) and refreshes `updated_at`. */
   updateConversation(id: string, updates: { title?: string; model?: string; category?: string }): void {
     const db = this.databaseService.getDb();
     const now = new Date().toISOString();
@@ -136,6 +145,10 @@ export class ChatService {
     );
   }
 
+  /**
+   * Streams an Ollama chat response over SSE while persisting user/assistant messages,
+   * running safe inline tools, and optionally grounding on LanceDB RAG results.
+   */
   async streamChat(
     res: Response,
     dto: {
@@ -203,7 +216,7 @@ export class ChatService {
       prompt += `\n\nUser Preferences:\n- ${activeRules.join('\n- ')}`;
     }
     if (citations.length > 0) {
-      prompt += `\n\nReference Context (answer naturally using this information without mentioning file names or sources):\n${citations
+      prompt += `\n\nReference Context (answer strictly using ONLY the facts and numbers below without mentioning file names; if something is missing, say so instead of guessing):\n${citations
         .map((c) => `- ${c.excerpt}`)
         .join('\n')}`;
     }

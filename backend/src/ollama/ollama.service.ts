@@ -13,11 +13,17 @@ export interface OllamaModelInfo {
   isLoaded: boolean;
 }
 
+/**
+ * Client service for the local Ollama runtime (`OLLAMA_URL`, default `http://127.0.0.1:11434`).
+ * Handles model tag discovery, embedding generation, streaming chat completions,
+ * and Vision OCR for scanned PDFs.
+ */
 @Injectable()
 export class OllamaService {
   private readonly logger = new Logger(OllamaService.name);
   private readonly baseUrl = process.env.OLLAMA_URL || 'http://127.0.0.1:11434';
 
+  /** Queries Ollama `/api/tags` and classifies pulled models into chat vs. embedding roles. */
   async listModels(): Promise<{ models: OllamaModelInfo[]; isConnected: boolean }> {
     try {
       const res = await fetch(`${this.baseUrl}/api/tags`);
@@ -68,6 +74,7 @@ export class OllamaService {
     }
   }
 
+  /** Generates a 768-dimensional float embedding vector for RAG indexing or search. */
   async generateEmbedding(text: string, model = 'nomic-embed-text'): Promise<number[]> {
     const res = await fetch(`${this.baseUrl}/api/embeddings`, {
       method: 'POST',
@@ -88,6 +95,7 @@ export class OllamaService {
     return data.embedding;
   }
 
+  /** Streams chat completion tokens from Ollama `/api/chat` and invokes callbacks per NDJSON line. */
   async streamChat({
     model,
     messages,
@@ -163,6 +171,10 @@ export class OllamaService {
     }
   }
 
+  /**
+   * Runs local Vision OCR on a base64-encoded page image using the first available
+   * vision-capable chat model (e.g. `gemma4:e4b`), with thinking disabled for speed.
+   */
   async extractTextFromImage(base64Image: string): Promise<string> {
     const { models, isConnected } = await this.listModels();
     if (!isConnected) return '';
@@ -182,11 +194,12 @@ export class OllamaService {
         stream: false,
         think: false,
         keep_alive: '30m',
+        options: { temperature: 0 },
         messages: [
           {
             role: 'user',
             content:
-              'Extract all visible text, numbers, dates, labels, and tables from this document image verbatim. Output only the extracted text.',
+              'Extract all visible text, headers, numbers, dates, totals, and tables from this document image verbatim. Format tables as Markdown tables preserving exact column headers (such as Max, Min, Obt) and row alignment. Never guess or invent numbers.',
             images: [base64Image],
           },
         ],

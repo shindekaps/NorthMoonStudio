@@ -3,10 +3,16 @@ import Database from 'better-sqlite3';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
+/**
+ * Manages the local SQLite database (`data/myai.db`) using `better-sqlite3`
+ * for relational persistence of conversations, messages, document metadata,
+ * memory rules, and fine-tuning feedback.
+ */
 @Injectable()
 export class DatabaseService implements OnModuleInit, OnModuleDestroy {
   private db: Database.Database;
 
+  /** Initializes the SQLite connection in WAL mode, creates tables, and seeds defaults. */
   onModuleInit() {
     const dataDir = path.resolve(process.cwd(), 'data');
     if (!fs.existsSync(dataDir)) {
@@ -15,22 +21,26 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
 
     const dbPath = path.join(dataDir, 'myai.db');
     this.db = new Database(dbPath);
+    // WAL mode improves concurrent read/write performance during streaming
     this.db.pragma('journal_mode = WAL');
 
     this.initTables();
     this.seedDefaultPreferences();
   }
 
+  /** Closes the SQLite handle cleanly when the NestJS module shuts down. */
   onModuleDestroy() {
     if (this.db) {
       this.db.close();
     }
   }
 
+  /** Returns the active `better-sqlite3` database instance. */
   getDb(): Database.Database {
     return this.db;
   }
 
+  /** Creates all relational tables if they do not already exist. */
   private initTables() {
     // 1. Conversations table
     this.db.exec(`

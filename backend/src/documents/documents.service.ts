@@ -33,6 +33,10 @@ export interface SearchCitation {
   distance?: number;
 }
 
+/**
+ * Orchestrates RAG document ingestion (PDF text extraction, Vision OCR fallback for
+ * scanned pages, Markdown/text notes), `nomic-embed-text` embedding, and LanceDB search.
+ */
 @Injectable()
 export class DocumentsService {
   private readonly logger = new Logger(DocumentsService.name);
@@ -43,6 +47,7 @@ export class DocumentsService {
     private readonly vectorStoreService: VectorStoreService,
   ) {}
 
+  /** Returns all indexed document metadata rows ordered newest first. */
   getAll(): DocumentDto[] {
     const db = this.databaseService.getDb();
     const docs = db.prepare('SELECT * FROM documents ORDER BY upload_date DESC').all() as any[];
@@ -56,6 +61,7 @@ export class DocumentsService {
     }));
   }
 
+  /** Returns aggregate document/chunk counts and vector store configuration metadata. */
   async getStats() {
     const db = this.databaseService.getDb();
     const docCountRow = db.prepare('SELECT COUNT(*) as count FROM documents').get() as any;
@@ -71,6 +77,7 @@ export class DocumentsService {
     };
   }
 
+  /** Chunks raw Markdown or plain text, computes embeddings, and indexes into LanceDB + SQLite. */
   async processAndSaveText(title: string, content: string): Promise<DocumentDto> {
     const cleanTitle = (title || 'Technical Notes').trim();
     const fileName = cleanTitle.endsWith('.md') || cleanTitle.endsWith('.txt') ? cleanTitle : `${cleanTitle}.md`;
@@ -137,6 +144,10 @@ export class DocumentsService {
     };
   }
 
+  /**
+   * Extracts text from an uploaded PDF (falling back to Vision OCR on scanned or
+   * watermark-only pages), embeds chunks via Ollama, and stores vectors in LanceDB.
+   */
   async processAndSavePdf(file: UploadedFileType): Promise<DocumentDto> {
     const db = this.databaseService.getDb();
     const docId = `doc-${Date.now()}`;
@@ -147,16 +158,20 @@ export class DocumentsService {
     const extractedChunks: Array<{ page: number; text: string }> = [];
 
     const chunkPageText = (page: number, rawText: string) => {
-      const pageText = (rawText || '').replace(/\s+/g, ' ').trim();
-      if (!pageText) return;
-      const sentences = pageText.split(/(?<=[.?!])\s+/);
+      // Preserve newlines so Markdown tables and row alignment remain intact
+      const lines = (rawText || '')
+        .split(/\r?\n/)
+        .map((l) => l.replace(/[ \t]+/g, ' ').trim())
+        .filter(Boolean);
+      if (lines.length === 0) return;
+
       let current = '';
-      for (const s of sentences) {
-        if ((current + ' ' + s).length > 350 && current) {
+      for (const line of lines) {
+        if ((current + '\n' + line).length > 1200 && current) {
           extractedChunks.push({ page, text: current.trim() });
-          current = s;
+          current = line;
         } else {
-          current += (current ? ' ' : '') + s;
+          current += (current ? '\n' : '') + line;
         }
       }
       if (current.trim()) {
@@ -263,13 +278,15 @@ export class DocumentsService {
     };
   }
 
+  /** Removes a document from SQLite and deletes all of its chunk vectors from LanceDB. */
   async delete(id: string): Promise<void> {
     const db = this.databaseService.getDb();
     db.prepare('DELETE FROM documents WHERE id = ?').run(id);
     await this.vectorStoreService.deleteByDocumentId(id);
   }
 
-  async search(query: string, limit = 3): Promise<SearchCitation[]> {
+  /** Embeds a natural-language query and returns the top matching chunks from LanceDB. */
+  async search(query: string, limit = 6): Promise<SearchCitation[]> {
     const cleanQuery = query.trim();
     if (!cleanQuery) return [];
 

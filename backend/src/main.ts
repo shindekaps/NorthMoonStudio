@@ -1,6 +1,10 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 
+/**
+ * Bootstraps the MyAI Studio NestJS HTTP server with CORS enabled
+ * for local development and tunneled browser access.
+ */
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
   app.enableCors({

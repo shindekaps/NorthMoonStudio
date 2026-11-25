@@ -7,6 +7,10 @@ import { FeedbackModule } from './feedback/feedback.module';
 import { ToolsModule } from './tools/tools.module';
 import { ChatModule } from './chat/chat.module';
 
+/**
+ * Root NestJS application module wiring together global persistence,
+ * local Ollama inference, RAG document indexing, memory, feedback, tools, and chat.
+ */
 @Module({
   imports: [
     DatabaseModule,

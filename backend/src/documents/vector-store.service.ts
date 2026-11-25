@@ -22,6 +22,10 @@ export interface VectorSearchResult {
   distance: number;
 }
 
+/**
+ * Native embedded LanceDB vector store (`data/lancedb`) managing 768-dimensional
+ * document chunk embeddings and ANN similarity search.
+ */
 @Injectable()
 export class VectorStoreService implements OnModuleInit {
   private readonly logger = new Logger(VectorStoreService.name);
@@ -29,6 +33,7 @@ export class VectorStoreService implements OnModuleInit {
   private readonly tableName = 'document_chunks';
   private readonly lancePath = path.resolve(process.cwd(), 'data', 'lancedb');
 
+  /** Connects to (or creates) the on-disk LanceDB directory on module startup. */
   async onModuleInit() {
     if (!fs.existsSync(this.lancePath)) {
       fs.mkdirSync(this.lancePath, { recursive: true });
@@ -37,6 +42,7 @@ export class VectorStoreService implements OnModuleInit {
     this.logger.log(`LanceDB Vector Store initialized at ${this.lancePath}`);
   }
 
+  /** Opens the `document_chunks` table if it has been created, otherwise returns `null`. */
   private async getTable(): Promise<lancedb.Table | null> {
     if (!this.db) return null;
     const tableNames = await this.db.tableNames();
@@ -46,6 +52,7 @@ export class VectorStoreService implements OnModuleInit {
     return null;
   }
 
+  /** Inserts embedded chunk records into LanceDB, creating the table on first write. */
   async addChunks(records: VectorChunkRecord[]): Promise<void> {
     if (!this.db || records.length === 0) return;
 
@@ -58,6 +65,7 @@ export class VectorStoreService implements OnModuleInit {
     this.logger.log(`Indexed ${records.length} vector embeddings into LanceDB`);
   }
 
+  /** Performs an approximate nearest-neighbor vector search and returns the top `limit` chunks. */
   async search(queryVector: number[], limit = 3): Promise<VectorSearchResult[]> {
     const table = await this.getTable();
     if (!table) return [];
@@ -78,6 +86,7 @@ export class VectorStoreService implements OnModuleInit {
     }
   }
 
+  /** Deletes all vector chunks belonging to a given document ID. */
   async deleteByDocumentId(documentId: string): Promise<void> {
     const table = await this.getTable();
     if (!table) return;
@@ -90,6 +99,7 @@ export class VectorStoreService implements OnModuleInit {
     }
   }
 
+  /** Returns the total number of vector chunks currently stored in LanceDB. */
   async getChunkCount(): Promise<number> {
     const table = await this.getTable();
     if (!table) return 0;
