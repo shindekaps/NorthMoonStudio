@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import { Paperclip, ArrowUp, Square } from "lucide-react";
 import "./Composer.css";
 
@@ -20,9 +20,18 @@ export const Composer: React.FC<ComposerProps> = ({
   disabled = false,
 }) => {
   const [value, setValue] = useState("");
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  // Auto-grow textarea height as lines are added (e.g. via Shift+Enter)
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+  }, [value]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       if (!isStreaming && value.trim()) {
         onSend?.(value);
@@ -54,6 +63,7 @@ export const Composer: React.FC<ComposerProps> = ({
         </button>
 
         <textarea
+          ref={textareaRef}
           className="composer-textarea"
           value={value}
           onChange={(e) => setValue(e.target.value)}

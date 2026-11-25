@@ -9,8 +9,8 @@
   display: flex;
   align-items: flex-end;
   gap: var(--space-2);
-  min-height: 56px;
-  padding: var(--space-3) var(--space-4);
+  min-height: 54px;
+  padding: 9px var(--space-3);
   background: var(--color-surface);
   border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-lg);
@@ -44,14 +44,17 @@
 
 .composer-textarea {
   flex: 1;
-  min-height: 26px;
-  max-height: 156px;
-  padding: 4px 0;
+  box-sizing: border-box;
+  min-height: 36px;
+  max-height: 200px;
+  padding: 6px 0;
+  margin: 0;
   border: none;
   background: transparent;
   color: var(--color-ink);
-  font: 400 var(--text-base)/1.4 var(--font-sans);
+  font: 400 var(--text-base)/24px var(--font-sans);
   resize: none;
+  overflow-y: auto;
   outline: none;
 }
 
