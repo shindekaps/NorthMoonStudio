@@ -158,7 +158,8 @@ export class DocumentsService {
     const extractedChunks: Array<{ page: number; text: string }> = [];
 
     const chunkPageText = (page: number, rawText: string) => {
-      // Preserve newlines so Markdown tables and row alignment remain intact
+      // Preserve newlines so Markdown tables and row alignment remain intact;
+      // 1200-char chunks keep full marksheet/table sections together with their column headers.
       const lines = (rawText || '')
         .split(/\r?\n/)
         .map((l) => l.replace(/[ \t]+/g, ' ').trim())
@@ -180,6 +181,7 @@ export class DocumentsService {
     };
 
     try {
+      // Provide pdfjs-dist standard font files so PDFs using built-in Type1 fonts parse cleanly
       const fontsDir = path.resolve(process.cwd(), 'node_modules', 'pdfjs-dist', 'standard_fonts');
       const standardFontDataUrl = fs.existsSync(fontsDir)
         ? `${pathToFileURL(fontsDir).href}/`
@@ -192,6 +194,8 @@ export class DocumentsService {
       const textResult = await parser.getText();
       pageCount = textResult.total || 1;
 
+      // Inspect each page individually: scanner apps (like CamScanner) embed short watermark
+      // text even on image-only pages, so strip watermarks before deciding if OCR is needed.
       const pagesNeedingOcr: number[] = [];
       if (Array.isArray(textResult.pages) && textResult.pages.length > 0) {
         for (let pIdx = 0; pIdx < textResult.pages.length; pIdx++) {
@@ -212,7 +216,7 @@ export class DocumentsService {
         for (let p = 1; p <= pageCount; p++) pagesNeedingOcr.push(p);
       }
 
-      // Fallback to local Vision OCR (e.g. gemma4:e4b) for scanned or watermark-only pages
+      // Render scanned/watermark-only pages at 2x scale for crisp table/number Vision OCR
       if (pagesNeedingOcr.length > 0) {
         this.logger.log(
           `Pages [${pagesNeedingOcr.join(', ')}] in ${file.originalname} appear scanned/watermark-only; running Vision OCR...`,

@@ -165,20 +165,20 @@ export class ChatService {
     const model = dto.model || 'qwen2.5-coder:7b';
     const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-    // Set SSE headers and flush immediately so proxies/tunnels don't buffer chunks
+    // Set SSE headers and flush immediately so Vite proxy and Cloudflare/SSH tunnels stream tokens live
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
 
-    // Ensure conversation exists in DB
+    // Auto-create the conversation row if the client started streaming before syncing a new chat ID
     const existing = db.prepare('SELECT id FROM conversations WHERE id = ?').get(convId);
     if (!existing) {
       this.createConversation(convId, 'New chat', model, 'Today');
     }
 
-    // 1. Save User Message
+    // 1. Persist the user message immediately before starting inference
     const userMsgId = `msg-${Date.now()}`;
     db.prepare(`
       INSERT INTO messages (id, conversation_id, role, content, timestamp)
@@ -187,7 +187,7 @@ export class ChatService {
 
     res.write(`data: ${JSON.stringify({ type: 'user_message_saved', messageId: userMsgId })}\n\n`);
 
-    // 2. Check and Execute Safe Tools (Calculator)
+    // 2. Detect and execute safe inline tools (currently arithmetic via calculator)
     let toolCallData: any = null;
     const calcMatch = dto.message.match(/calculate\s+([0-9+\-*/(). ]+)/i) || dto.message.match(/what is\s+([0-9+\-*/(). ]+)/i);
     if (calcMatch && calcMatch[1]) {
@@ -203,13 +203,13 @@ export class ChatService {
       res.write(`data: ${JSON.stringify({ type: 'tool_call', tool: toolCallData })}\n\n`);
     }
 
-    // 3. Search RAG Document Chunks for Citations (when enabled)
+    // 3. Query LanceDB for relevant document chunks unless RAG grounding is toggled off
     const citations = dto.ragEnabled !== false ? await this.documentsService.search(dto.message) : [];
     if (citations.length > 0) {
       res.write(`data: ${JSON.stringify({ type: 'citations', citations })}\n\n`);
     }
 
-    // 4. Inject Active Memory Rules
+    // 4. Build the system prompt with active memory rules and retrieved RAG context
     const activeRules = this.memoryService.getActiveRules();
     let prompt = dto.systemPrompt || 'You are MyAI Studio, a private engineering assistant.';
     if (activeRules.length > 0) {
@@ -221,7 +221,7 @@ export class ChatService {
         .join('\n')}`;
     }
 
-    // 5. Gather Chat History
+    // 5. Load ordered conversation history (including the newly saved user turn) for multi-turn context
     const historyRows = db.prepare('SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY rowid ASC').all(convId) as any[];
     const messages = historyRows.map((r) => ({ role: r.role, content: r.content }));
 

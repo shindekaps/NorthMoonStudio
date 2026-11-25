@@ -35,10 +35,12 @@ export class OllamaService {
         const models: OllamaModelInfo[] = data.models.map((m: any) => {
           const caps: string[] = Array.isArray(m.capabilities) ? m.capabilities : [];
           const name = (m.name || '').toLowerCase();
+          // Exclude pure embedding models (e.g. nomic-embed-text) from the chat model dropdown
           const isEmbedOnly = (caps.includes('embedding') && !caps.includes('completion')) || name.includes('embed');
           const isChatModel = !isEmbedOnly;
           const paramSize = m.details?.parameter_size ? ` (${m.details.parameter_size})` : '';
 
+          // Infer a human-readable capability label from Ollama's metadata and model name
           let purpose = 'General chat & reasoning';
           if (isEmbedOnly) {
             purpose = 'Text embeddings (RAG vector index)';
@@ -74,7 +76,10 @@ export class OllamaService {
     }
   }
 
-  /** Generates a 768-dimensional float embedding vector for RAG indexing or search. */
+  /**
+   * Generates a 768-dimensional float embedding vector for RAG indexing or search.
+   * Uses `keep_alive: '30m'` so the embedding model stays hot in VRAM between queries.
+   */
   async generateEmbedding(text: string, model = 'nomic-embed-text'): Promise<number[]> {
     const res = await fetch(`${this.baseUrl}/api/embeddings`, {
       method: 'POST',
@@ -95,7 +100,10 @@ export class OllamaService {
     return data.embedding;
   }
 
-  /** Streams chat completion tokens from Ollama `/api/chat` and invokes callbacks per NDJSON line. */
+  /**
+   * Streams chat completion tokens from Ollama `/api/chat` and invokes callbacks per NDJSON line.
+   * Ollama emits one JSON object per newline; partial lines across TCP chunks are buffered until `\n`.
+   */
   async streamChat({
     model,
     messages,
@@ -173,7 +181,8 @@ export class OllamaService {
 
   /**
    * Runs local Vision OCR on a base64-encoded page image using the first available
-   * vision-capable chat model (e.g. `gemma4:e4b`), with thinking disabled for speed.
+   * vision-capable chat model (e.g. `gemma4:e4b`).
+   * `think: false` and `temperature: 0` prevent thinking-token latency and number hallucination.
    */
   async extractTextFromImage(base64Image: string): Promise<string> {
     const { models, isConnected } = await this.listModels();

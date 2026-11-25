@@ -21,7 +21,12 @@ export default defineConfig({
       '/ollama': {
         target: 'http://127.0.0.1:11434',
         changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/ollama/, '')
+        rewrite: (path) => path.replace(/^\/ollama/, ''),
+        configure: (proxy) => {
+          proxy.on('proxyReq', (proxyReq) => {
+            proxyReq.setHeader('origin', 'http://127.0.0.1:11434');
+          });
+        },
       }
     }
   }
