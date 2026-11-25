@@ -723,7 +723,7 @@ export function App() {
           </button>
 
           <div className="brand-logo" onClick={() => setActiveTab("chat")} role="button">
-            MyAI Studio
+            NorthMoon Studio
           </div>
 
           <nav className="topbar-nav">

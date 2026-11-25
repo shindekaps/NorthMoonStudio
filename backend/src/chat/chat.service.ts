@@ -211,7 +211,7 @@ export class ChatService {
 
     // 4. Build the system prompt with active memory rules and retrieved RAG context
     const activeRules = this.memoryService.getActiveRules();
-    let prompt = dto.systemPrompt || 'You are MyAI Studio, a private engineering assistant.';
+    let prompt = dto.systemPrompt || 'You are NorthMoon Studio, a private engineering assistant.';
     if (activeRules.length > 0) {
       prompt += `\n\nUser Preferences:\n- ${activeRules.join('\n- ')}`;
     }

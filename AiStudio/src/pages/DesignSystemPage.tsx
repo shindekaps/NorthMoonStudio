@@ -44,7 +44,7 @@ export const DesignSystemPage: React.FC = () => {
       <header className="design-header">
         <div className="design-title-group">
           <span className="design-badge">v1.0 Spec</span>
-          <h1>MyAI Studio Design System</h1>
+          <h1>NorthMoon Studio Design System</h1>
           <p className="design-subtitle">
             Component verification & visual design specification testing page.
             Adheres strictly to the &ldquo;Quiet Workbench&rdquo; design language.

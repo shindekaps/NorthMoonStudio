@@ -47,7 +47,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <aside className={`sidebar ${isOpenMobile ? "mobile-open" : ""}`}>
         <div className="sidebar-header">
           <div className="sidebar-brand">
-            <span className="brand-title">MyAI Studio</span>
+            <span className="brand-title">NorthMoon Studio</span>
           </div>
           <Button
             variant="primary"

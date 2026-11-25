@@ -2,7 +2,7 @@ import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 
 /**
- * Bootstraps the MyAI Studio NestJS HTTP server with CORS enabled
+ * Bootstraps the NorthMoon Studio NestJS HTTP server with CORS enabled
  * for local development and tunneled browser access.
  */
 async function bootstrap() {
@@ -14,7 +14,7 @@ async function bootstrap() {
 
   const port = process.env.PORT || 3001;
   await app.listen(port);
-  console.log(`\n🚀 MyAI Studio NestJS Backend running on http://127.0.0.1:${port}\n`);
+  console.log(`\n🚀 NorthMoon Studio NestJS Backend running on http://127.0.0.1:${port}\n`);
 }
 
 bootstrap();

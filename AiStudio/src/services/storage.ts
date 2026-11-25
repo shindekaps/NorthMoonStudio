@@ -22,7 +22,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   memoryEnabled: true,
   ragEnabled: true,
   systemPrompt:
-    "You are MyAI Studio, a private, helpful engineering assistant running locally on the user's PC. Ground answers in provided context and verify all citations.",
+    "You are NorthMoon Studio, a private, helpful engineering assistant running locally on the user's PC. Ground answers in provided context and verify all citations.",
 };
 
 const INITIAL_CONVERSATIONS: Conversation[] = [
