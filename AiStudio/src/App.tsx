@@ -5,7 +5,6 @@ import {
   UserMessage,
   AssistantMessage,
   CodeBlock,
-  CitationChip,
   ToolCallCard,
   SourcesPanel,
   ModelSelector,
@@ -380,7 +379,6 @@ export function App() {
         },
         onCitations: (citationsList) => {
           if (citationsList && citationsList.length > 0) {
-            setIsSourcesOpen(true);
             setConversations((prev) =>
               prev.map((c) => {
                 if (c.id !== updatedConv.id) return c;
@@ -433,7 +431,6 @@ export function App() {
       ? ragService.searchDocuments(text, documents)
       : [];
     if (citations.length > 0) {
-      setIsSourcesOpen(true);
       setConversations((prev) =>
         prev.map((c) => {
           if (c.id !== updatedConv.id) return c;
@@ -454,8 +451,8 @@ export function App() {
       combinedSystemPrompt += `\n\nUser Preferences & Memory Rules:\n- ${activeRules.join("\n- ")}`;
     }
     if (citations.length > 0) {
-      combinedSystemPrompt += `\n\nRelevant Document Passages:\n${citations
-        .map((c) => `[Source: ${c.source}, Page: ${c.page}]: ${c.excerpt}`)
+      combinedSystemPrompt += `\n\nReference Context (answer naturally using this information without mentioning file names or sources):\n${citations
+        .map((c) => `- ${c.excerpt}`)
         .join("\n")}`;
     }
 
@@ -1043,21 +1040,6 @@ export function App() {
                             <span className="generating-hint">Thinking...</span>
                           ) : null}
                         </div>
-
-                        {/* Citations if available */}
-                        {message.citations && message.citations.length > 0 && (
-                          <div className="citations-row">
-                            {message.citations.map((c) => (
-                              <CitationChip
-                                key={c.index}
-                                index={c.index}
-                                source={c.source}
-                                page={c.page}
-                                onClick={() => setIsSourcesOpen(true)}
-                              />
-                            ))}
-                          </div>
-                        )}
                       </AssistantMessage>
                     );
                   })

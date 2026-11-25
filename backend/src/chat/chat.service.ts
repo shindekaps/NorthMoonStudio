@@ -201,8 +201,8 @@ export class ChatService {
       prompt += `\n\nUser Preferences:\n- ${activeRules.join('\n- ')}`;
     }
     if (citations.length > 0) {
-      prompt += `\n\nSupporting Document Excerpts:\n${citations
-        .map((c) => `[Source: ${c.source}, Page ${c.page}]: ${c.excerpt}`)
+      prompt += `\n\nReference Context (answer naturally using this information without mentioning file names or sources):\n${citations
+        .map((c) => `- ${c.excerpt}`)
         .join('\n')}`;
     }
 
