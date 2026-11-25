@@ -72,7 +72,7 @@ export class OllamaService {
     const res = await fetch(`${this.baseUrl}/api/embeddings`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model, prompt: text }),
+      body: JSON.stringify({ model, prompt: text, keep_alive: '30m' }),
     });
 
     if (!res.ok) {
@@ -111,6 +111,7 @@ export class OllamaService {
         ? [{ role: 'system', content: systemPrompt }, ...messages]
         : messages,
       stream: true,
+      keep_alive: '30m',
       options: { temperature },
     };
 
@@ -179,6 +180,7 @@ export class OllamaService {
       body: JSON.stringify({
         model: visionModel.id,
         stream: false,
+        keep_alive: '30m',
         messages: [
           {
             role: 'user',

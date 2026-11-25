@@ -152,10 +152,12 @@ export class ChatService {
     const model = dto.model || 'qwen2.5-coder:7b';
     const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-    // Set SSE headers
+    // Set SSE headers and flush immediately so proxies/tunnels don't buffer chunks
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
 
     // Ensure conversation exists in DB
     const existing = db.prepare('SELECT id FROM conversations WHERE id = ?').get(convId);
