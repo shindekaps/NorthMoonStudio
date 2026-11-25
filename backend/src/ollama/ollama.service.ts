@@ -180,6 +180,7 @@ export class OllamaService {
       body: JSON.stringify({
         model: visionModel.id,
         stream: false,
+        think: false,
         keep_alive: '30m',
         messages: [
           {

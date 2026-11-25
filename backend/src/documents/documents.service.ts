@@ -177,16 +177,32 @@ export class DocumentsService {
       const textResult = await parser.getText();
       pageCount = textResult.total || 1;
 
+      const pagesNeedingOcr: number[] = [];
       if (Array.isArray(textResult.pages) && textResult.pages.length > 0) {
         for (let pIdx = 0; pIdx < textResult.pages.length; pIdx++) {
-          chunkPageText(pIdx + 1, textResult.pages[pIdx].text || '');
+          const pageNum = pIdx + 1;
+          const rawPageText = textResult.pages[pIdx].text || '';
+          const meaningfulText = rawPageText
+            .replace(/scanned\s+(by|with)\s+camscanner/gi, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+
+          if (meaningfulText.length >= 80) {
+            chunkPageText(pageNum, rawPageText);
+          } else {
+            pagesNeedingOcr.push(pageNum);
+          }
         }
+      } else {
+        for (let p = 1; p <= pageCount; p++) pagesNeedingOcr.push(p);
       }
 
-      // Fallback to local Vision OCR (e.g. gemma4:e4b) if the PDF is scanned/image-only
-      if (extractedChunks.length === 0) {
-        this.logger.log(`No text layer found in ${file.originalname}; attempting local Vision OCR fallback...`);
-        const shots = await parser.getScreenshot({ scale: 1.5 });
+      // Fallback to local Vision OCR (e.g. gemma4:e4b) for scanned or watermark-only pages
+      if (pagesNeedingOcr.length > 0) {
+        this.logger.log(
+          `Pages [${pagesNeedingOcr.join(', ')}] in ${file.originalname} appear scanned/watermark-only; running Vision OCR...`,
+        );
+        const shots = await parser.getScreenshot({ scale: 2, partial: pagesNeedingOcr });
         if (Array.isArray(shots?.pages)) {
           for (const shot of shots.pages) {
             if (!shot.data) continue;
