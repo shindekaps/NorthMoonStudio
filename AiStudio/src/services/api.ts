@@ -67,6 +67,7 @@ export const apiService = {
     model,
     temperature,
     systemPrompt,
+    ragEnabled = true,
     signal,
     onChunk,
     onCitations,
@@ -79,6 +80,7 @@ export const apiService = {
     model?: string;
     temperature?: number;
     systemPrompt?: string;
+    ragEnabled?: boolean;
     signal?: AbortSignal;
     onChunk: (delta: string) => void;
     onCitations?: (citations: Citation[]) => void;
@@ -96,6 +98,7 @@ export const apiService = {
           model,
           temperature,
           systemPrompt,
+          ragEnabled,
         }),
         signal,
       });

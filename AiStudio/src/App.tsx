@@ -351,6 +351,7 @@ export function App() {
     abortControllerRef.current = new AbortController();
 
     const isBackend = await apiService.isBackendAvailable();
+    const isRagEnabled = settings.ragEnabled !== false;
 
     if (isBackend) {
       let streamedContent = "";
@@ -360,6 +361,7 @@ export function App() {
         model: activeConversation.model || settings.defaultModel,
         temperature: settings.temperature,
         systemPrompt: settings.systemPrompt,
+        ragEnabled: isRagEnabled,
         signal: abortControllerRef.current.signal,
         onChunk: (delta: string) => {
           streamedContent += delta;
@@ -427,7 +429,9 @@ export function App() {
       setPendingToolApproval(detectedTool);
     }
 
-    const citations: Citation[] = ragService.searchDocuments(text, documents);
+    const citations: Citation[] = isRagEnabled
+      ? ragService.searchDocuments(text, documents)
+      : [];
     if (citations.length > 0) {
       setIsSourcesOpen(true);
       setConversations((prev) =>
@@ -774,13 +778,34 @@ export function App() {
             <>
               <button
                 type="button"
-                className="topbar-rag-pill"
-                onClick={() => setActiveTab("documents")}
-                title="Knowledge Base (LanceDB) is active across all conversations. Click to open RAG Admin."
-                aria-label="Knowledge Base Status"
+                className={`topbar-rag-pill ${settings.ragEnabled !== false ? "active" : "off"}`}
+                onClick={() => {
+                  const nextVal = settings.ragEnabled === false;
+                  const nextSettings = { ...settings, ragEnabled: nextVal };
+                  setSettings(nextSettings);
+                  storageService.saveSettings(nextSettings);
+                  showToast(
+                    "info",
+                    nextVal
+                      ? "RAG Grounding enabled (searching LanceDB)"
+                      : "RAG Grounding paused (pure model mode)",
+                  );
+                }}
+                aria-pressed={settings.ragEnabled !== false}
+                title={
+                  settings.ragEnabled !== false
+                    ? `RAG Grounding is ON (${documents.length} docs). Click to pause vector search.`
+                    : "RAG Grounding is OFF (pure model mode). Click to enable vector search."
+                }
+                aria-label="Toggle RAG Grounding"
               >
+                <span className="rag-pill-dot" />
                 <Database size={13} />
-                <span>RAG ({documents.length} docs)</span>
+                <span>
+                  {settings.ragEnabled !== false
+                    ? `RAG: ON (${documents.length})`
+                    : "RAG: OFF"}
+                </span>
               </button>
 
               <ModelSelector
@@ -1058,7 +1083,11 @@ export function App() {
               <div className="composer-measure-wrap">
                 <Composer
                   isStreaming={isStreaming}
-                  placeholder="Ask anything (grounded in your knowledge base)..."
+                  placeholder={
+                    settings.ragEnabled !== false
+                      ? "Ask anything (grounded in your knowledge base)..."
+                      : "Ask anything (pure model mode — RAG off)..."
+                  }
                   onSend={handleSendMessage}
                   onStop={handleStopStreaming}
                   onAttach={() => setActiveTab("documents")}

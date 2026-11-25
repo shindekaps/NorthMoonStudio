@@ -117,6 +117,26 @@
   border-color: var(--color-border-strong);
 }
 
+.topbar-rag-pill.active {
+  border-color: var(--color-tide);
+  color: var(--color-tide);
+}
+
+.topbar-rag-pill.off {
+  color: var(--color-muted);
+}
+
+.rag-pill-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-muted);
+}
+
+.topbar-rag-pill.active .rag-pill-dot {
+  background: var(--color-success);
+}
+
 .topbar-sources-btn.active {
   border-color: var(--color-tide);
   color: var(--color-tide);

@@ -144,6 +144,7 @@ export class ChatService {
       model?: string;
       temperature?: number;
       systemPrompt?: string;
+      ragEnabled?: boolean;
     },
   ) {
     const db = this.databaseService.getDb();
@@ -187,8 +188,8 @@ export class ChatService {
       res.write(`data: ${JSON.stringify({ type: 'tool_call', tool: toolCallData })}\n\n`);
     }
 
-    // 3. Search RAG Document Chunks for Citations
-    const citations = await this.documentsService.search(dto.message);
+    // 3. Search RAG Document Chunks for Citations (when enabled)
+    const citations = dto.ragEnabled !== false ? await this.documentsService.search(dto.message) : [];
     if (citations.length > 0) {
       res.write(`data: ${JSON.stringify({ type: 'citations', citations })}\n\n`);
     }

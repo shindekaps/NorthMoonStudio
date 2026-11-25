@@ -90,5 +90,6 @@ export interface AppSettings {
   contextLength: number;
   theme: "light" | "dark";
   memoryEnabled: boolean;
+  ragEnabled?: boolean;
   systemPrompt: string;
 }

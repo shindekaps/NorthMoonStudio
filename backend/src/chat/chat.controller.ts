@@ -63,6 +63,7 @@ export class ChatController {
       model?: string;
       temperature?: number;
       systemPrompt?: string;
+      ragEnabled?: boolean;
     },
     @Res() res: Response,
   ) {
