@@ -161,4 +161,42 @@ export class OllamaService {
       onError(err);
     }
   }
+
+  async extractTextFromImage(base64Image: string): Promise<string> {
+    const { models, isConnected } = await this.listModels();
+    if (!isConnected) return '';
+
+    const visionModel = models.find(
+      (m) =>
+        m.isChatModel &&
+        (m.capabilities.includes('vision') || m.name.toLowerCase().includes('gemma') || m.name.toLowerCase().includes('vision')),
+    );
+    if (!visionModel) return '';
+
+    const res = await fetch(`${this.baseUrl}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: visionModel.id,
+        stream: false,
+        messages: [
+          {
+            role: 'user',
+            content:
+              'Extract all visible text, numbers, dates, labels, and tables from this document image verbatim. Output only the extracted text.',
+            images: [base64Image],
+          },
+        ],
+      }),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      this.logger.warn(`Vision OCR failed (${visionModel.id}): ${res.status} ${errText}`);
+      return '';
+    }
+
+    const data = await res.json();
+    return (data.message?.content || '').trim();
+  }
 }

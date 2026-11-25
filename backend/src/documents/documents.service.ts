@@ -1,8 +1,11 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
 import { OllamaService } from '../ollama/ollama.service';
 import { VectorStoreService, type VectorChunkRecord } from './vector-store.service';
 import { PDFParse } from 'pdf-parse';
+import * as path from 'node:path';
+import * as fs from 'node:fs';
+import { pathToFileURL } from 'node:url';
 
 export interface UploadedFileType {
   fieldname: string;
@@ -143,41 +146,69 @@ export class DocumentsService {
     let pageCount = 1;
     const extractedChunks: Array<{ page: number; text: string }> = [];
 
+    const chunkPageText = (page: number, rawText: string) => {
+      const pageText = (rawText || '').replace(/\s+/g, ' ').trim();
+      if (!pageText) return;
+      const sentences = pageText.split(/(?<=[.?!])\s+/);
+      let current = '';
+      for (const s of sentences) {
+        if ((current + ' ' + s).length > 350 && current) {
+          extractedChunks.push({ page, text: current.trim() });
+          current = s;
+        } else {
+          current += (current ? ' ' : '') + s;
+        }
+      }
+      if (current.trim()) {
+        extractedChunks.push({ page, text: current.trim() });
+      }
+    };
+
     try {
-      const parser = new PDFParse(new Uint8Array(file.buffer));
+      const fontsDir = path.resolve(process.cwd(), 'node_modules', 'pdfjs-dist', 'standard_fonts');
+      const standardFontDataUrl = fs.existsSync(fontsDir)
+        ? `${pathToFileURL(fontsDir).href}/`
+        : undefined;
+
+      const parser = new PDFParse({
+        data: new Uint8Array(file.buffer),
+        ...(standardFontDataUrl ? { standardFontDataUrl } : {}),
+      });
       const textResult = await parser.getText();
       pageCount = textResult.total || 1;
 
       if (Array.isArray(textResult.pages) && textResult.pages.length > 0) {
         for (let pIdx = 0; pIdx < textResult.pages.length; pIdx++) {
-          const pageObj = textResult.pages[pIdx];
-          const pageText = (pageObj.text || '').replace(/\s+/g, ' ').trim();
-          if (!pageText) continue;
+          chunkPageText(pIdx + 1, textResult.pages[pIdx].text || '');
+        }
+      }
 
-          // Split page into ~350 character chunks preserving sentence boundaries
-          const sentences = pageText.split(/(?<=[.?!])\s+/);
-          let current = '';
-
-          for (const s of sentences) {
-            if ((current + ' ' + s).length > 350 && current) {
-              extractedChunks.push({ page: pIdx + 1, text: current.trim() });
-              current = s;
-            } else {
-              current += (current ? ' ' : '') + s;
+      // Fallback to local Vision OCR (e.g. gemma4:e4b) if the PDF is scanned/image-only
+      if (extractedChunks.length === 0) {
+        this.logger.log(`No text layer found in ${file.originalname}; attempting local Vision OCR fallback...`);
+        const shots = await parser.getScreenshot({ scale: 1.5 });
+        if (Array.isArray(shots?.pages)) {
+          for (const shot of shots.pages) {
+            if (!shot.data) continue;
+            const b64 = Buffer.from(shot.data).toString('base64');
+            const ocrText = await this.ollamaService.extractTextFromImage(b64);
+            if (ocrText) {
+              chunkPageText(shot.pageNumber || 1, ocrText);
             }
-          }
-          if (current.trim()) {
-            extractedChunks.push({ page: pIdx + 1, text: current.trim() });
           }
         }
       }
+
+      await parser.destroy?.();
     } catch (err: any) {
       this.logger.error(`Error parsing PDF ${file.originalname}: ${err.message}`);
-      throw new Error(`Failed to extract text from PDF: ${err.message}`);
+      throw new BadRequestException(`Failed to extract text from PDF: ${err.message}`);
     }
 
     if (extractedChunks.length === 0) {
-      throw new Error(`No extractable text found in PDF: ${file.originalname}`);
+      throw new BadRequestException(
+        `No extractable text found in "${file.originalname}". It may be a scanned/image-only PDF without an available vision OCR model.`,
+      );
     }
 
     // 1. Compute real 768-dimensional embeddings via Ollama nomic-embed-text

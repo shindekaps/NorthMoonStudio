@@ -169,7 +169,16 @@ export const apiService = {
       method: "POST",
       body: formData,
     });
-    if (!res.ok) throw new Error("Failed to upload document");
+    if (!res.ok) {
+      let msg = "Failed to upload document";
+      try {
+        const errBody = await res.json();
+        if (errBody?.message) msg = Array.isArray(errBody.message) ? errBody.message.join(", ") : errBody.message;
+      } catch {
+        // fallback to default message
+      }
+      throw new Error(msg);
+    }
     return res.json();
   },
 
