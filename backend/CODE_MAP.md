@@ -1,0 +1,154 @@
+# Backend Code Map (`backend/`)
+
+> **Runtime:** NestJS 12 (Express) on port `3001` (`src/main.ts`), ESM TypeScript, Vitest for tests.  
+> **External Integrations:** Local SQLite (`data/myai.db`), embedded LanceDB (`data/lancedb`), Ollama (`OLLAMA_URL`, default `http://host.docker.internal:11434`), sandboxed `notes/` directory.
+
+---
+
+## 1. Module & Service Dependency Graph
+
+```mermaid
+flowchart TB
+    Main["src/main.ts\n(NestFactory, CORS, PORT=3001)"] --> AppModule["AppModule\n(src/app.module.ts)"]
+
+    subgraph GlobalModules["Global Modules (@Global)"]
+        DatabaseModule["DatabaseModule\n(src/database/database.module.ts)"] --> DatabaseService["DatabaseService\n(better-sqlite3 WAL)"]
+        OllamaModule["OllamaModule\n(src/ollama/ollama.module.ts)"] --> OllamaService["OllamaService\n(HTTP & SSE to Ollama)"]
+    end
+
+    AppModule --> DatabaseModule
+    AppModule --> OllamaModule
+    AppModule --> ChatModule["ChatModule\n(src/chat/chat.module.ts)"]
+    AppModule --> DocumentsModule["DocumentsModule\n(src/documents/documents.module.ts)"]
+    AppModule --> MemoryModule["MemoryModule\n(src/memory/memory.module.ts)"]
+    AppModule --> FeedbackModule["FeedbackModule\n(src/feedback/feedback.module.ts)"]
+    AppModule --> ToolsModule["ToolsModule\n(src/tools/tools.module.ts)"]
+
+    subgraph Chat["Chat Domain"]
+        ChatController["ChatController\n(/api)"] --> ChatService["ChatService"]
+        ChatController --> OllamaService
+    end
+
+    subgraph Documents["Documents & RAG Domain"]
+        DocumentsController["DocumentsController\n(/api/documents)"] --> DocumentsService["DocumentsService\n(pdf-parse + chunking)"]
+        DocumentsService --> VectorStoreService["VectorStoreService\n(@lancedb/lancedb)"]
+        DocumentsService --> OllamaService
+        DocumentsService --> DatabaseService
+    end
+
+    subgraph Memory["Memory Domain"]
+        MemoryController["MemoryController\n(/api/memory)"] --> MemoryService["MemoryService"]
+        MemoryService --> DatabaseService
+    end
+
+    subgraph Feedback["Feedback Domain"]
+        FeedbackController["FeedbackController\n(/api/feedback)"] --> FeedbackService["FeedbackService"]
+        FeedbackService --> DatabaseService
+    end
+
+    subgraph Tools["Tools Domain"]
+        ToolsController["ToolsController\n(/api/tools)"] --> ToolsService["ToolsService"]
+        ToolsService --> DocumentsService
+    end
+
+    ChatModule --> ChatController
+    ChatService --> DatabaseService
+    ChatService --> OllamaService
+    ChatService --> DocumentsService
+    ChatService --> MemoryService
+    ChatService --> ToolsService
+
+    DocumentsModule --> DocumentsController
+    MemoryModule --> MemoryController
+    FeedbackModule --> FeedbackController
+    ToolsModule --> ToolsController
+
+    subgraph Storage["Persistence & External Services"]
+        SQLite[("SQLite\ndata/myai.db")]
+        LanceDB[("LanceDB\ndata/lancedb")]
+        OllamaAPI(("Ollama Server\nOLLAMA_URL"))
+        NotesFS[("Filesystem\nnotes/")]
+    end
+
+    DatabaseService --> SQLite
+    VectorStoreService --> LanceDB
+    OllamaService --> OllamaAPI
+    ToolsService --> NotesFS
+```
+
+---
+
+## 2. Chat Streaming & RAG/Tool Flow
+
+```mermaid
+sequenceDiagram
+    participant Client as Frontend / Client
+    participant CC as ChatController
+    participant CS as ChatService
+    participant DS as DocumentsService
+    participant MS as MemoryService
+    participant OS as OllamaService
+    participant TS as ToolsService
+    participant DB as DatabaseService
+
+    Client->>CC: POST /api/chat/stream
+    CC->>CS: streamChat(dto, res)
+    CS->>DB: Save user message & load history
+    opt ragEnabled
+        CS->>DS: search(query)
+        DS->>OS: Embed query
+        DS->>DB: Vector search via LanceDB
+        DS-->>CS: Citations & context chunks
+    end
+    CS->>MS: Load enabled memory rules
+    CS->>OS: Stream chat completion
+    loop SSE Tokens / Tool Calls
+        OS-->>CS: Token chunk or tool call
+        opt Tool Call
+            CS->>TS: execute(toolName, args)
+            TS-->>CS: Tool result
+            CS-->>Client: SSE tool_call event
+        end
+        CS-->>Client: SSE chunk / citations event
+    end
+    CS->>DB: Persist assistant message
+    CS-->>Client: SSE done event
+```
+
+---
+
+## 3. Controllers & API Endpoints
+
+| Module | Controller | Base Route | Endpoints | Service(s) |
+| :--- | :--- | :--- | :--- | :--- |
+| `AppModule` | `AppController` | `/` | `GET /` (sample/health) | `AppService` |
+| `ChatModule` | `ChatController` | `/api` | `GET /models`, `GET /conversations`, `POST /conversations`, `GET /conversations/:id`, `PATCH /conversations/:id`, `DELETE /conversations/:id`, `POST /chat/stream` | `ChatService`, `OllamaService` |
+| `DocumentsModule` | `DocumentsController` | `/api/documents` | `GET /`, `GET /stats`, `POST /text`, `POST /upload`, `DELETE /:id`, `POST /search` | `DocumentsService`, `VectorStoreService` |
+| `MemoryModule` | `MemoryController` | `/api/memory` | `GET /`, `POST /`, `PATCH /:id/toggle`, `DELETE /:id` | `MemoryService` |
+| `FeedbackModule` | `FeedbackController` | `/api/feedback` | `GET /`, `POST /`, `PATCH /:id/approve`, `PATCH /:id/sensitive`, `GET /export` | `FeedbackService` |
+| `ToolsModule` | `ToolsController` | `/api/tools` | `POST /execute` (`calculator`, `document_search`, `write_file`) | `ToolsService` |
+
+---
+
+## 4. Storage & File Inventory
+
+### SQLite (`data/myai.db`, WAL mode)
+- `conversations` — conversation metadata (`id`, `title`, `category`, `model`, `created_at`, `updated_at`)
+- `messages` — chat messages (`id`, `conversation_id`, `role`, `content`, `timestamp`, `citations`, `tool_calls`, `feedback`)
+- `documents` — uploaded/indexed document metadata (`id`, `name`, `size`, `upload_date`, `status`, `pages`)
+- `memory_rules` — persistent user memory rules (`id`, `rule`, `created_at`, `enabled`)
+- `feedback` — message ratings and fine-tuning review flags
+
+### LanceDB (`data/lancedb`)
+- `document_chunks` — 768-dimensional vector embeddings (`id`, `documentId`, `documentName`, `page`, `text`, `vector`)
+
+### Source Files (`backend/src/`)
+- Entry & Root: `main.ts`, `app.module.ts`, `app.controller.ts`, `app.service.ts`
+- Chat: `chat/chat.module.ts`, `chat/chat.controller.ts`, `chat/chat.service.ts`
+- Database: `database/database.module.ts`, `database/database.service.ts`
+- Documents: `documents/documents.module.ts`, `documents/documents.controller.ts`, `documents/documents.service.ts`, `documents/vector-store.service.ts`
+- Feedback: `feedback/feedback.module.ts`, `feedback/feedback.controller.ts`, `feedback/feedback.service.ts`
+- Memory: `memory/memory.module.ts`, `memory/memory.controller.ts`, `memory/memory.service.ts`
+- Ollama: `ollama/ollama.module.ts`, `ollama/ollama.service.ts`
+- Tools: `tools/tools.module.ts`, `tools/tools.controller.ts`, `tools/tools.service.ts`
+- Tests: `src/app.controller.spec.ts`, `test/app.e2e-spec.ts`
