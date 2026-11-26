@@ -12,6 +12,13 @@ export interface ChatMessageDto {
   role: 'user' | 'assistant' | 'system';
   content: string;
   timestamp: string;
+  attachments?: Array<{
+    id: string;
+    name: string;
+    mimeType: string;
+    size: number;
+    previewUrl?: string;
+  }>;
   citations?: any[];
   toolCalls?: any[];
   feedback?: any;
@@ -61,6 +68,7 @@ export class ChatService {
           role: m.role,
           content: m.content,
           timestamp: m.timestamp,
+          attachments: m.attachments ? JSON.parse(m.attachments) : undefined,
           citations: m.citations ? JSON.parse(m.citations) : undefined,
           toolCalls: m.tool_calls ? JSON.parse(m.tool_calls) : undefined,
           feedback: m.feedback ? JSON.parse(m.feedback) : undefined,
@@ -158,6 +166,12 @@ export class ChatService {
       temperature?: number;
       systemPrompt?: string;
       ragEnabled?: boolean;
+      attachments?: Array<{
+        name: string;
+        mimeType: string;
+        size: number;
+        base64: string;
+      }>;
     },
   ) {
     const db = this.databaseService.getDb();
@@ -178,12 +192,72 @@ export class ChatService {
       this.createConversation(convId, 'New chat', model, 'Today');
     }
 
-    // 1. Persist the user message immediately before starting inference
+    // 1. Extract ephemeral per-message context from attached files (images, PDFs, text/code)
+    const attachedImages: string[] = [];
+    const attachedTextContexts: string[] = [];
+    const storedAttachments: Array<{
+      id: string;
+      name: string;
+      mimeType: string;
+      size: number;
+      previewUrl?: string;
+    }> = [];
+
+    if (Array.isArray(dto.attachments) && dto.attachments.length > 0) {
+      for (let i = 0; i < dto.attachments.length; i++) {
+        const att = dto.attachments[i];
+        if (!att?.base64) continue;
+        const mime = (att.mimeType || '').toLowerCase();
+        const lowerName = (att.name || '').toLowerCase();
+
+        storedAttachments.push({
+          id: `att-${Date.now()}-${i}`,
+          name: att.name,
+          mimeType: att.mimeType || 'application/octet-stream',
+          size: att.size || 0,
+          previewUrl: mime.startsWith('image/')
+            ? `data:${att.mimeType || 'image/png'};base64,${att.base64}`
+            : undefined,
+        });
+
+        if (mime.startsWith('image/')) {
+          attachedImages.push(att.base64);
+        } else if (mime === 'application/pdf' || lowerName.endsWith('.pdf')) {
+          try {
+            const pdfBuf = Buffer.from(att.base64, 'base64');
+            const extracted = await this.documentsService.extractPdfPages(pdfBuf, att.name);
+            const combined = extracted.pages
+              .map((p) => `[Page ${p.page}]\n${p.text}`)
+              .join('\n\n');
+            if (combined.trim()) {
+              attachedTextContexts.push(`[Attached PDF: ${att.name}]\n${combined}`);
+            }
+          } catch (err: any) {
+            attachedTextContexts.push(`[Attached PDF: ${att.name} - extraction error: ${err.message}]`);
+          }
+        } else {
+          // Plain text, Markdown, JSON, CSV, source code, logs, etc.
+          const textContent = Buffer.from(att.base64, 'base64').toString('utf-8').trim();
+          if (textContent) {
+            attachedTextContexts.push(`[Attached File: ${att.name}]\n${textContent}`);
+          }
+        }
+      }
+    }
+
+    // 2. Persist the user message (with attachment metadata/image previews) before starting inference
     const userMsgId = `msg-${Date.now()}`;
     db.prepare(`
-      INSERT INTO messages (id, conversation_id, role, content, timestamp)
-      VALUES (?, ?, ?, ?, ?)
-    `).run(userMsgId, convId, 'user', dto.message, nowStr);
+      INSERT INTO messages (id, conversation_id, role, content, timestamp, attachments)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(
+      userMsgId,
+      convId,
+      'user',
+      dto.message,
+      nowStr,
+      storedAttachments.length > 0 ? JSON.stringify(storedAttachments) : null,
+    );
 
     res.write(`data: ${JSON.stringify({ type: 'user_message_saved', messageId: userMsgId })}\n\n`);
 
@@ -203,13 +277,17 @@ export class ChatService {
       res.write(`data: ${JSON.stringify({ type: 'tool_call', tool: toolCallData })}\n\n`);
     }
 
-    // 3. Query LanceDB for relevant document chunks unless RAG grounding is toggled off
-    const citations = dto.ragEnabled !== false ? await this.documentsService.search(dto.message) : [];
+    // 3. Query LanceDB for relevant document chunks unless RAG is off or the user attached files for this turn
+    const hasAttachments = attachedImages.length > 0 || attachedTextContexts.length > 0;
+    const citations =
+      dto.ragEnabled !== false && !hasAttachments
+        ? await this.documentsService.search(dto.message)
+        : [];
     if (citations.length > 0) {
       res.write(`data: ${JSON.stringify({ type: 'citations', citations })}\n\n`);
     }
 
-    // 4. Build the system prompt with active memory rules and retrieved RAG context
+    // 4. Build the system prompt with active memory rules and retrieved RAG / attachment context
     const activeRules = this.memoryService.getActiveRules();
     let prompt = dto.systemPrompt || 'You are NorthMoon Studio, a private engineering assistant.';
     if (activeRules.length > 0) {
@@ -221,9 +299,22 @@ export class ChatService {
         .join('\n')}`;
     }
 
+    if (attachedImages.length > 0) {
+      prompt += `\n\nThe user has attached ${attachedImages.length} image(s) to this message. Inspect the attached image(s) directly to answer the user's request.`;
+    }
+
+    if (attachedTextContexts.length > 0) {
+      prompt += `\n\nAttached File Context for this message (use this directly to answer the user's request):\n${attachedTextContexts.join('\n\n')}`;
+    }
+
     // 5. Load ordered conversation history (including the newly saved user turn) for multi-turn context
     const historyRows = db.prepare('SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY rowid ASC').all(convId) as any[];
-    const messages = historyRows.map((r) => ({ role: r.role, content: r.content }));
+    const messages: Array<{ role: string; content: string; images?: string[] }> = historyRows.map(
+      (r, idx) =>
+        idx === historyRows.length - 1 && attachedImages.length > 0
+          ? { role: r.role, content: r.content, images: attachedImages }
+          : { role: r.role, content: r.content },
+    );
 
     let fullAssistantResponse = '';
 

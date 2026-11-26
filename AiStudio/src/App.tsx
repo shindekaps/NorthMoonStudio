@@ -21,6 +21,7 @@ import type {
   AppSettings,
   Citation,
   ToolCall,
+  ChatAttachment,
 } from "./types";
 import { storageService } from "./services/storage";
 import { ollamaService, type OllamaModel } from "./services/ollama";
@@ -302,8 +303,8 @@ export function App() {
   };
 
   // Send Message & Trigger Generation
-  const handleSendMessage = async (text: string) => {
-    if (!text.trim() || isStreaming) return;
+  const handleSendMessage = async (text: string, attachments?: ChatAttachment[]) => {
+    if ((!text.trim() && (!attachments || attachments.length === 0)) || isStreaming) return;
 
     const userMsgId = `msg-${Date.now()}`;
     const userMessage: Message = {
@@ -311,6 +312,7 @@ export function App() {
       role: "user",
       content: text.trim(),
       timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+      attachments,
     };
 
     // Auto-title conversation on first message
@@ -361,6 +363,7 @@ export function App() {
         temperature: settings.temperature,
         systemPrompt: settings.systemPrompt,
         ragEnabled: isRagEnabled,
+        attachments,
         signal: abortControllerRef.current.signal,
         onChunk: (delta: string) => {
           streamedContent += delta;
@@ -971,6 +974,7 @@ export function App() {
                         <UserMessage
                           key={message.id}
                           content={message.content}
+                          attachments={message.attachments}
                           onEdit={() => {
                             // Pre-fill composer with this message
                             // In real workflow user can edit and resend
@@ -1072,7 +1076,6 @@ export function App() {
                   }
                   onSend={handleSendMessage}
                   onStop={handleStopStreaming}
-                  onAttach={() => setActiveTab("documents")}
                 />
               </div>
             </div>

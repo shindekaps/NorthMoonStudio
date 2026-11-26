@@ -25,11 +25,21 @@ export interface FeedbackData {
   submittedAt: string;
 }
 
+export interface ChatAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  base64: string;
+  previewUrl?: string;
+}
+
 export interface Message {
   id: string;
   role: "user" | "assistant" | "system";
   content: string;
   timestamp: string;
+  attachments?: ChatAttachment[];
   citations?: Citation[];
   toolCalls?: ToolCall[];
   feedback?: FeedbackData;

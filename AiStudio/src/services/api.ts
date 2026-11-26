@@ -5,6 +5,7 @@ import type {
   FeedbackLogItem,
   Citation,
   ToolCall,
+  ChatAttachment,
 } from "../types";
 
 const API_BASE = "/api";
@@ -68,6 +69,7 @@ export const apiService = {
     temperature,
     systemPrompt,
     ragEnabled = true,
+    attachments,
     signal,
     onChunk,
     onCitations,
@@ -81,6 +83,7 @@ export const apiService = {
     temperature?: number;
     systemPrompt?: string;
     ragEnabled?: boolean;
+    attachments?: ChatAttachment[];
     signal?: AbortSignal;
     onChunk: (delta: string) => void;
     onCitations?: (citations: Citation[]) => void;
@@ -89,6 +92,13 @@ export const apiService = {
     onError: (err: Error) => void;
   }) {
     try {
+      const payloadAttachments = attachments?.map(({ name, mimeType, size, base64 }) => ({
+        name,
+        mimeType,
+        size,
+        base64,
+      }));
+
       const response = await fetch(`${API_BASE}/chat/stream`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -99,6 +109,9 @@ export const apiService = {
           temperature,
           systemPrompt,
           ragEnabled,
+          ...(payloadAttachments && payloadAttachments.length > 0
+            ? { attachments: payloadAttachments }
+            : {}),
         }),
         signal,
       });

@@ -74,6 +74,12 @@ export class ChatController {
       temperature?: number;
       systemPrompt?: string;
       ragEnabled?: boolean;
+      attachments?: Array<{
+        name: string;
+        mimeType: string;
+        size: number;
+        base64: string;
+      }>;
     },
     @Res() res: Response,
   ) {

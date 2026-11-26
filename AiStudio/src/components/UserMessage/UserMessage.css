@@ -15,6 +15,33 @@
   font: 400 var(--text-base)/1.5 var(--font-sans);
 }
 
+.msg-user-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.msg-user-att-img {
+  max-width: 220px;
+  max-height: 160px;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+}
+
+.msg-user-att-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font: 500 var(--text-xs) var(--font-sans);
+  color: var(--color-ink);
+}
+
 .msg-user-content {
   white-space: pre-wrap;
   word-break: break-word;

@@ -114,18 +114,46 @@ export class OllamaService {
     onError,
   }: {
     model: string;
-    messages: Array<{ role: string; content: string }>;
+    messages: Array<{ role: string; content: string; images?: string[] }>;
     systemPrompt?: string;
     temperature?: number;
     onChunk: (delta: string) => void;
     onDone: () => void;
     onError: (err: Error) => void;
   }) {
+    // If any message carries images and the chosen model lacks vision, extract text/details
+    // using a vision-capable model (e.g. gemma4:e4b) so non-vision models still understand them.
+    let preparedMessages = messages;
+    const hasImages = messages.some((m) => Array.isArray(m.images) && m.images.length > 0);
+    if (hasImages) {
+      const { models } = await this.listModels();
+      const current = models.find((m) => m.id === model);
+      const supportsVision =
+        current?.capabilities?.includes('vision') ||
+        model.toLowerCase().includes('gemma') ||
+        model.toLowerCase().includes('vision') ||
+        model.toLowerCase().includes('llava');
+
+      if (!supportsVision) {
+        preparedMessages = await Promise.all(
+          messages.map(async (m) => {
+            if (!m.images || m.images.length === 0) return m;
+            const descriptions = await Promise.all(
+              m.images.map((img) => this.extractTextFromImage(img)),
+            );
+            const valid = descriptions.filter(Boolean);
+            const extra = valid.length > 0 ? `\n\n[Attached Image Content]:\n${valid.join('\n---\n')}` : '';
+            return { role: m.role, content: `${m.content}${extra}` };
+          }),
+        );
+      }
+    }
+
     const chatPayload = {
       model,
       messages: systemPrompt
-        ? [{ role: 'system', content: systemPrompt }, ...messages]
-        : messages,
+        ? [{ role: 'system', content: systemPrompt }, ...preparedMessages]
+        : preparedMessages,
       stream: true,
       keep_alive: '30m',
       options: { temperature },

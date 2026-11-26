@@ -62,12 +62,19 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         role TEXT NOT NULL,
         content TEXT NOT NULL,
         timestamp TEXT NOT NULL,
+        attachments TEXT,
         citations TEXT,
         tool_calls TEXT,
         feedback TEXT,
         FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
       );
     `);
+
+    // Migrate existing databases that predate the attachments column
+    const msgCols = this.db.prepare('PRAGMA table_info(messages)').all() as Array<{ name: string }>;
+    if (!msgCols.some((c) => c.name === 'attachments')) {
+      this.db.exec('ALTER TABLE messages ADD COLUMN attachments TEXT');
+    }
 
     // 3. Documents metadata table (relational)
     this.db.exec(`
