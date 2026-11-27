@@ -1,14 +1,61 @@
 import { Injectable } from '@nestjs/common';
 import { DocumentsService } from '../documents/documents.service';
+import type { OllamaToolDefinition } from '../ollama/ollama.types';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 /**
- * Executes local assistant tools (`calculator`, `document_search`, and `write_file`).
+ * Executes local assistant tools (`calculator`, `document_search`, and `write_file`)
+ * and provides native Ollama tool schemas for autonomous function calling.
  */
 @Injectable()
 export class ToolsService {
   constructor(private readonly documentsService: DocumentsService) {}
+
+  /**
+   * Returns JSON tool definitions passed to Ollama `/api/chat` for safe,
+   * read-only/deterministic tools (`calculator` and `document_search`).
+   */
+  getToolDefinitions(): OllamaToolDefinition[] {
+    return [
+      {
+        type: 'function',
+        function: {
+          name: 'calculator',
+          description:
+            'Evaluates a mathematical expression accurately (e.g. arithmetic sums, percentages, averages). Use this whenever exact math calculations are needed.',
+          parameters: {
+            type: 'object',
+            properties: {
+              expression: {
+                type: 'string',
+                description: 'Arithmetic expression to evaluate, e.g. "(560 + 617 + 470) / 2500 * 100"',
+              },
+            },
+            required: ['expression'],
+          },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'document_search',
+          description:
+            'Searches the local LanceDB knowledge base for passages matching a query.',
+          parameters: {
+            type: 'object',
+            properties: {
+              query: {
+                type: 'string',
+                description: 'Semantic search query for finding relevant document passages',
+              },
+            },
+            required: ['query'],
+          },
+        },
+      },
+    ];
+  }
 
   /** Dispatches a tool invocation by name and returns a human-readable result string. */
   async execute(toolName: string, args: any): Promise<{ result: string }> {
@@ -30,7 +77,7 @@ export class ToolsService {
           return { result: 'No matching document passages found.' };
         }
         return {
-          result: `Found ${citations.length} matching passages across indexed documents.`,
+          result: citations.map((c) => `- ${c.excerpt}`).join('\n'),
         };
       }
 

@@ -134,7 +134,7 @@ sequenceDiagram
 
 ### SQLite (`data/myai.db`, WAL mode)
 - `conversations` — conversation metadata (`id`, `title`, `category`, `model`, `created_at`, `updated_at`)
-- `messages` — chat messages (`id`, `conversation_id`, `role`, `content`, `timestamp`, `citations`, `tool_calls`, `feedback`)
+- `messages` — chat messages (`id`, `conversation_id`, `role`, `content`, `timestamp`, `attachments`, `citations`, `tool_calls`, `feedback`)
 - `documents` — uploaded/indexed document metadata (`id`, `name`, `size`, `upload_date`, `status`, `pages`)
 - `memory_rules` — persistent user memory rules (`id`, `rule`, `created_at`, `enabled`)
 - `feedback` — message ratings and fine-tuning review flags
@@ -144,11 +144,11 @@ sequenceDiagram
 
 ### Source Files (`backend/src/`)
 - Entry & Root: `main.ts`, `app.module.ts`, `app.controller.ts`, `app.service.ts`
-- Chat: `chat/chat.module.ts`, `chat/chat.controller.ts`, `chat/chat.service.ts`
-- Database: `database/database.module.ts`, `database/database.service.ts`
-- Documents: `documents/documents.module.ts`, `documents/documents.controller.ts`, `documents/documents.service.ts`, `documents/vector-store.service.ts`
+- Chat: `chat/chat.module.ts`, `chat/chat.controller.ts`, `chat/chat.service.ts`, `chat/conversations.service.ts`, `chat/attachment-extractor.service.ts`, `chat/chat.types.ts`
+- Database: `database/database.module.ts`, `database/database.service.ts`, `database/database.schema.ts`
+- Documents: `documents/documents.module.ts`, `documents/documents.controller.ts`, `documents/documents.service.ts`, `documents/pdf-extractor.service.ts`, `documents/vector-store.service.ts`, `documents/documents.types.ts`
 - Feedback: `feedback/feedback.module.ts`, `feedback/feedback.controller.ts`, `feedback/feedback.service.ts`
 - Memory: `memory/memory.module.ts`, `memory/memory.controller.ts`, `memory/memory.service.ts`
-- Ollama: `ollama/ollama.module.ts`, `ollama/ollama.service.ts`
+- Ollama: `ollama/ollama.module.ts`, `ollama/ollama.service.ts`, `ollama/ollama-models.service.ts`, `ollama/ollama-embeddings.service.ts`, `ollama/ollama-vision.service.ts`, `ollama/ollama-chat.service.ts`, `ollama/ollama.types.ts`
 - Tools: `tools/tools.module.ts`, `tools/tools.controller.ts`, `tools/tools.service.ts`
 - Tests: `src/app.controller.spec.ts`, `test/app.e2e-spec.ts`

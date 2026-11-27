@@ -1,13 +1,29 @@
 import { Module, Global } from '@nestjs/common';
 import { OllamaService } from './ollama.service';
+import { OllamaModelsService } from './ollama-models.service';
+import { OllamaEmbeddingsService } from './ollama-embeddings.service';
+import { OllamaVisionService } from './ollama-vision.service';
+import { OllamaChatService } from './ollama-chat.service';
 
 /**
- * Global module exposing `OllamaService` for model discovery,
- * embeddings, chat streaming, and local Vision OCR.
+ * Global module exposing `OllamaService` and its focused sub-services
+ * for model discovery, embeddings, chat streaming, and local Vision OCR.
  */
 @Global()
 @Module({
-  providers: [OllamaService],
-  exports: [OllamaService],
+  providers: [
+    OllamaModelsService,
+    OllamaEmbeddingsService,
+    OllamaVisionService,
+    OllamaChatService,
+    OllamaService,
+  ],
+  exports: [
+    OllamaService,
+    OllamaModelsService,
+    OllamaEmbeddingsService,
+    OllamaVisionService,
+    OllamaChatService,
+  ],
 })
 export class OllamaModule {}

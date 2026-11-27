@@ -61,7 +61,20 @@ export const apiService = {
     if (!res.ok) throw new Error("Failed to update conversation");
   },
 
-  // Streaming Chat via NestJS SSE
+  /**
+   * Streams chat responses from the NestJS backend (`POST /api/chat/stream`) via Server-Sent Events (SSE).
+   *
+   * Uses `fetch()` + `ReadableStream` instead of native `EventSource` because `EventSource`
+   * only supports `GET` requests, whereas we send JSON payloads (prompt, `ragEnabled`, base64 `attachments`).
+   *
+   * Server emits `\n\n`-delimited `data: <JSON>` frames with `event.type`:
+   * - `tool_call`: inline tool execution result (e.g. calculator)
+   * - `citations`: matched LanceDB RAG chunks for the Sources panel
+   * - `chunk`: incremental assistant text token (`event.delta`)
+   * - `done` / `error`: stream completion or failure
+   *
+   * Pass an `AbortSignal` (`signal`) to cancel generation mid-stream; `AbortError` resolves cleanly via `onDone()`.
+   */
   async streamChat({
     conversationId,
     message,
@@ -122,6 +135,7 @@ export const apiService = {
 
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
+      // Accumulates partial TCP chunks until a full `\n\n` SSE event boundary arrives
       let buffer = "";
 
       while (true) {
@@ -130,6 +144,7 @@ export const apiService = {
 
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split("\n\n");
+        // Keep any incomplete trailing frame in the buffer for the next read
         buffer = lines.pop() || "";
 
         for (const line of lines) {
