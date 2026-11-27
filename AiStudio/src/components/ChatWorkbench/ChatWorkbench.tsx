@@ -1,0 +1,135 @@
+import type { RefObject } from "react";
+import { ArrowDown } from "lucide-react";
+import { ChatMessageList } from "../ChatMessageList/ChatMessageList";
+import { Composer } from "../Composer/Composer";
+import { Sidebar } from "../Sidebar/Sidebar";
+import { SourcesPanel } from "../SourcesPanel/SourcesPanel";
+import type { ChatAttachment, Conversation, SourceItem } from "../../types";
+
+/**
+ * Props for the main 3-pane chat workbench layout.
+ */
+export interface ChatWorkbenchProps {
+  conversations: Conversation[];
+  activeConversation: Conversation;
+  activeConversationId: string;
+  activeSources: SourceItem[];
+  isStreaming: boolean;
+  ragEnabled: boolean;
+  isSourcesOpen: boolean;
+  isMobileMenuOpen: boolean;
+  showScrollBottom: boolean;
+  scrollAreaRef: RefObject<HTMLDivElement | null>;
+  onScroll: () => void;
+  onScrollToBottom: () => void;
+  onSelectSession: (id: string) => void;
+  onNewChat: () => void;
+  onOpenMemory: () => void;
+  onOpenSettings: () => void;
+  onCloseMobileMenu: () => void;
+  onCloseSources: () => void;
+  onSendMessage: (text: string, attachments?: ChatAttachment[]) => void;
+  onStopStreaming: () => void;
+  onRegenerate: () => void;
+  onFeedback: (messageId: string, ratingType: "good" | "needs_work") => void;
+}
+
+/**
+ * Quiet workbench layout combining the session Sidebar, scrollable message
+ * feed, sticky prompt Composer, and collapsible RAG SourcesPanel.
+ */
+export function ChatWorkbench({
+  conversations,
+  activeConversation,
+  activeConversationId,
+  activeSources,
+  isStreaming,
+  ragEnabled,
+  isSourcesOpen,
+  isMobileMenuOpen,
+  showScrollBottom,
+  scrollAreaRef,
+  onScroll,
+  onScrollToBottom,
+  onSelectSession,
+  onNewChat,
+  onOpenMemory,
+  onOpenSettings,
+  onCloseMobileMenu,
+  onCloseSources,
+  onSendMessage,
+  onStopStreaming,
+  onRegenerate,
+  onFeedback,
+}: ChatWorkbenchProps) {
+  return (
+    <div className="workbench-layout">
+      <Sidebar
+        sessions={conversations.map((c) => ({
+          id: c.id,
+          title: c.title,
+          category: c.category,
+        }))}
+        activeSessionId={activeConversationId}
+        onSelectSession={onSelectSession}
+        onNewChat={onNewChat}
+        onOpenMemory={onOpenMemory}
+        onOpenSettings={onOpenSettings}
+        isOpenMobile={isMobileMenuOpen}
+        onCloseMobile={onCloseMobileMenu}
+      />
+
+      <main className="conversation-column">
+        <div
+          className="messages-scroll-area"
+          ref={scrollAreaRef}
+          onScroll={onScroll}
+        >
+          <div className="conversation-content">
+            <ChatMessageList
+              messages={activeConversation.messages}
+              modelName={activeConversation.model}
+              isStreaming={isStreaming}
+              onSelectStarterPrompt={(prompt) => onSendMessage(prompt)}
+              onRegenerate={onRegenerate}
+              onFeedback={onFeedback}
+            />
+          </div>
+        </div>
+
+        {showScrollBottom && (
+          <button
+            type="button"
+            className="btn-jump-latest"
+            onClick={onScrollToBottom}
+            aria-label="Jump to latest message"
+          >
+            <ArrowDown size={14} />
+            <span>Jump to latest</span>
+          </button>
+        )}
+
+        <div className="composer-sticky-bottom">
+          <div className="composer-measure-wrap">
+            <Composer
+              isStreaming={isStreaming}
+              placeholder={
+                ragEnabled
+                  ? "Ask anything (grounded in your knowledge base)..."
+                  : "Ask anything (pure model mode — RAG off)..."
+              }
+              onSend={onSendMessage}
+              onStop={onStopStreaming}
+            />
+          </div>
+        </div>
+      </main>
+
+      <SourcesPanel
+        isOpen={isSourcesOpen}
+        onClose={onCloseSources}
+        sources={activeSources}
+      />
+    </div>
+  );
+}

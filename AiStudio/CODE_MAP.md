@@ -5,11 +5,23 @@
 
 ---
 
-## 1. Application, Pages & Components Architecture
+## 1. Application, Pages, Hooks & Components Architecture
 
 ```mermaid
 flowchart TB
-    Main["src/main.tsx"] --> App["App (src/App.tsx)\nNavigation, Chat State, Theme, Streaming"]
+    Main["src/main.tsx"] --> App["App (src/App.tsx)\nRoot Shell & Tab Routing"]
+
+    subgraph Hooks["Custom Hooks (src/hooks/)"]
+        UseAppData["useAppData"]
+        UseChatStream["useChatStream"]
+        UseModels["useModels"]
+        UseTheme["useTheme"]
+        UseToast["useToast"]
+        UseAutoScroll["useAutoScroll"]
+        UseKeyboard["useKeyboardShortcuts"]
+    end
+
+    App --> Hooks
 
     subgraph Pages["Pages (src/pages/)"]
         DocumentsPage["DocumentsPage\n(Upload, Index, Search)"]
@@ -26,7 +38,12 @@ flowchart TB
     App -->|"tab: design"| DesignSystemPage
 
     subgraph LayoutAndChat["Chat & Layout Components (src/components/)"]
+        Topbar["Topbar"]
+        ChatWorkbench["ChatWorkbench"]
         Sidebar["Sidebar"]
+        ChatMessageList["ChatMessageList"]
+        EmptyChatState["EmptyChatState"]
+        MarkdownContent["MarkdownContent"]
         ModelSelector["ModelSelector"]
         UserMessage["UserMessage"]
         AssistantMessage["AssistantMessage"]
@@ -46,8 +63,23 @@ flowchart TB
         CitationChip["CitationChip / HighlightedPassage"]
     end
 
-    App --> LayoutAndChat
-    App --> Button
+    App --> Topbar
+    App --> ChatWorkbench
+    App --> ApprovalDialog
+    App --> Toast
+
+    Topbar --> ModelSelector
+    Topbar --> Button
+    ChatWorkbench --> Sidebar
+    ChatWorkbench --> ChatMessageList
+    ChatWorkbench --> Composer
+    ChatWorkbench --> SourcesPanel
+    ChatMessageList --> EmptyChatState
+    ChatMessageList --> UserMessage
+    ChatMessageList --> AssistantMessage
+    ChatMessageList --> ToolCallCard
+    ChatMessageList --> MarkdownContent
+    MarkdownContent --> CodeBlock
 
     Sidebar --> Button
     ModelSelector --> StatusBadge
@@ -73,11 +105,11 @@ flowchart TB
 
 ```mermaid
 flowchart LR
-    App["App.tsx & Pages"] --> ApiService["apiService\n(src/services/api.ts)"]
-    App --> OllamaService["ollamaService\n(src/services/ollama.ts)"]
-    App --> RagService["ragService\n(src/services/rag.ts)"]
-    App --> ToolsService["toolsService\n(src/services/tools.ts)"]
-    App --> StorageService["storageService\n(src/services/storage.ts)"]
+    Hooks["Hooks & Pages"] --> ApiService["apiService\n(src/services/api.ts)"]
+    Hooks --> OllamaService["ollamaService\n(src/services/ollama.ts)"]
+    Hooks --> RagService["ragService\n(src/services/rag.ts)"]
+    Hooks --> ToolsService["toolsService\n(src/services/tools.ts)"]
+    Hooks --> StorageService["storageService\n(src/services/storage.ts)"]
 
     ApiService -->|"/api/* (REST & SSE)"| Backend(("NestJS Backend\n:3001"))
     OllamaService -->|"/ollama/* (Direct Fallback)"| Ollama(("Ollama Server\n:11434"))
@@ -87,16 +119,13 @@ flowchart LR
 
 ---
 
-## 3. Domain Types (`src/types/index.ts`)
+## 3. Domain Types (`src/types/`)
 
-- `Conversation` — chat thread metadata (`id`, `title`, `category`, `model`, `messages[]`)
-- `Message` — `user | assistant | system` message with optional `citations[]`, `toolCalls[]`, `feedback`
-- `Citation` — `{ index, source, page?, excerpt? }`
-- `ToolCall` — `{ id, toolName, status, args?, result?, requiresApproval? }`
-- `DocumentItem` / `DocumentChunk` — indexed document metadata and text chunks
-- `MemoryRule` — `{ id, rule, createdAt, enabled }`
-- `FeedbackLogItem` — rating, corrected answer, `approvedForTraining`, `containsSensitive`
-- `AppSettings` — `ollamaUrl`, `defaultModel`, `temperature`, `contextLength`, `theme`, `memoryEnabled`, `ragEnabled`, `systemPrompt`
+- `types/chat.types.ts` — `Citation`, `SourceItem`, `ToolCall`, `FeedbackData`, `ChatAttachment`, `Message`, `Conversation`
+- `types/knowledge.types.ts` — `DocumentChunk`, `DocumentItem`, `MemoryRule`
+- `types/feedback.types.ts` — `FeedbackLogItem`
+- `types/settings.types.ts` — `AppTab`, `ThemeMode`, `ToastNotification`, `AppSettings`
+- `types/index.ts` — barrel re-exporting all domain type modules
 
 ---
 
@@ -105,9 +134,10 @@ flowchart LR
 | Category | Files |
 | :--- | :--- |
 | **Entry & Root** | `main.tsx`, `App.tsx`, `App.css`, `index.css` |
-| **Types** | `types/index.ts` |
+| **Types** | `types/index.ts`, `types/chat.types.ts`, `types/knowledge.types.ts`, `types/feedback.types.ts`, `types/settings.types.ts` |
+| **Hooks** | `hooks/index.ts`, `hooks/useAppData.ts`, `hooks/useAutoScroll.ts`, `hooks/useChatStream.ts`, `hooks/useKeyboardShortcuts.ts`, `hooks/useModels.ts`, `hooks/useTheme.ts`, `hooks/useToast.ts` |
 | **Styles** | `styles/tokens.css`, `styles/base.css` |
 | **Services** | `services/api.ts`, `services/ollama.ts`, `services/rag.ts`, `services/storage.ts`, `services/tools.ts` |
 | **Pages** | `pages/DocumentsPage.tsx`, `pages/MemoryPage.tsx`, `pages/FeedbackReviewPage.tsx`, `pages/SettingsPage.tsx`, `pages/DesignSystemPage.tsx` (each with matching `.css`) |
-| **Components** | `components/index.ts` barrel exporting: `ApprovalDialog`, `AssistantMessage`, `button/Button`, `CitationChip`, `CodeBlock`, `Composer`, `DropZone`, `ModelSelector`, `Sidebar`, `SourcesPanel`, `StatusBadge`, `TextInput`, `Toast`, `ToolCallCard`, `UserMessage` |
+| **Components** | `components/index.ts` barrel exporting: `ApprovalDialog`, `AssistantMessage`, `button/Button`, `ChatMessageList`, `ChatWorkbench`, `CitationChip`, `CodeBlock`, `Composer`, `DropZone`, `EmptyChatState`, `MarkdownContent`, `ModelSelector`, `Sidebar`, `SourcesPanel`, `StatusBadge`, `TextInput`, `Toast`, `ToolCallCard`, `Topbar`, `UserMessage` |
 | **Infra** | `vite.config.ts`, `nginx.conf`, `Dockerfile` |
