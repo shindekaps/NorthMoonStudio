@@ -47,6 +47,14 @@ export class AttachmentExtractorService {
 
       if (mime.startsWith('image/')) {
         images.push(att.base64);
+        try {
+          const ocrText = await this.documentsService.extractTextFromImage(att.base64);
+          if (ocrText) {
+            textContexts.push(`[Attached Image OCR: ${att.name}]\n${ocrText}`);
+          }
+        } catch {
+          // Non-fatal: vision models still receive the raw image in `images`
+        }
       } else if (mime === 'application/pdf' || lowerName.endsWith('.pdf')) {
         try {
           const pdfBuf = Buffer.from(att.base64, 'base64');

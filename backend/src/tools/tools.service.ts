@@ -19,10 +19,11 @@ export class ToolsService {
 
   /**
    * Returns JSON tool definitions passed to Ollama `/api/chat` for safe,
-   * read-only/deterministic tools (`calculator` and `document_search`).
+   * read-only/deterministic tools (`calculator`, `document_search`, `generate_image`).
    */
-  getToolDefinitions(): OllamaToolDefinition[] {
-    return [
+  getToolDefinitions(options?: { includeDocumentSearch?: boolean }): OllamaToolDefinition[] {
+    const includeDocSearch = options?.includeDocumentSearch !== false;
+    const tools: OllamaToolDefinition[] = [
       {
         type: 'function',
         function: {
@@ -38,24 +39,6 @@ export class ToolsService {
               },
             },
             required: ['expression'],
-          },
-        },
-      },
-      {
-        type: 'function',
-        function: {
-          name: 'document_search',
-          description:
-            'Searches the local LanceDB knowledge base for passages matching a query.',
-          parameters: {
-            type: 'object',
-            properties: {
-              query: {
-                type: 'string',
-                description: 'Semantic search query for finding relevant document passages',
-              },
-            },
-            required: ['query'],
           },
         },
       },
@@ -82,6 +65,29 @@ export class ToolsService {
         },
       },
     ];
+
+    if (includeDocSearch) {
+      tools.push({
+        type: 'function',
+        function: {
+          name: 'document_search',
+          description:
+            'Searches the local LanceDB knowledge base for passages matching a query.',
+          parameters: {
+            type: 'object',
+            properties: {
+              query: {
+                type: 'string',
+                description: 'Semantic search query for finding relevant document passages',
+              },
+            },
+            required: ['query'],
+          },
+        },
+      });
+    }
+
+    return tools;
   }
 
   /** Dispatches a tool invocation by name and returns a human-readable result string. */

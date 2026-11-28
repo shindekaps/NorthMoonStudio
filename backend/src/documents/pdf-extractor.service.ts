@@ -1,20 +1,18 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { PDFParse } from 'pdf-parse';
-import * as path from 'node:path';
-import * as fs from 'node:fs';
-import { pathToFileURL } from 'node:url';
-import { OllamaService } from '../ollama/ollama.service';
 import type { ExtractedPdfResult } from './documents.types';
 
 /**
- * Handles PDF text extraction (via `pdf-parse` + `pdfjs-dist` standard fonts),
- * CamScanner watermark detection, local Vision OCR fallback, and table-preserving chunking.
+ * Delegates PDF text/OCR extraction and image OCR to the Python AI service
+ * (`PyMuPDF` + `RapidOCR`) and provides table-preserving text chunking.
  */
 @Injectable()
 export class PdfExtractorService {
   private readonly logger = new Logger(PdfExtractorService.name);
-
-  constructor(private readonly ollamaService: OllamaService) {}
+  private readonly pythonServiceUrl = (
+    process.env.PYTHON_AI_URL ||
+    process.env.SD_WEBUI_URL ||
+    'http://127.0.0.1:7860'
+  ).replace(/\/+$/, '');
 
   /**
    * Splits a page's text into ~1200-character chunks while preserving newlines
@@ -46,77 +44,52 @@ export class PdfExtractorService {
   }
 
   /**
-   * Extracts per-page text from an in-memory PDF buffer, falling back to local
-   * Vision OCR on scanned or watermark-only pages.
+   * Extracts text from a base64-encoded image using the Python RapidOCR service.
+   */
+  async extractTextFromImage(base64Image: string): Promise<string> {
+    this.logger.log(`Forwarding image OCR to Python service at ${this.pythonServiceUrl}/ocr/image`);
+    const res = await fetch(`${this.pythonServiceUrl}/ocr/image`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image_base64: base64Image }),
+      signal: AbortSignal.timeout(60_000),
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => res.statusText);
+      throw new Error(`Python image OCR failed (${res.status}): ${errText}`);
+    }
+    const data = (await res.json()) as { text?: string };
+    return (data.text || '').trim();
+  }
+
+  /**
+   * Extracts per-page text from an in-memory PDF buffer via the Python
+   * PyMuPDF + RapidOCR service.
    */
   async extractPdfPages(buffer: Buffer, fileName: string): Promise<ExtractedPdfResult> {
-    // Provide pdfjs-dist standard font files so PDFs using built-in Type1 fonts parse cleanly
-    const fontsDir = path.resolve(process.cwd(), 'node_modules', 'pdfjs-dist', 'standard_fonts');
-    const standardFontDataUrl = fs.existsSync(fontsDir)
-      ? `${pathToFileURL(fontsDir).href}/`
-      : undefined;
-
-    const parser = new PDFParse({
-      data: new Uint8Array(buffer),
-      ...(standardFontDataUrl ? { standardFontDataUrl } : {}),
+    this.logger.log(
+      `Forwarding PDF extraction for '${fileName}' to Python service at ${this.pythonServiceUrl}/pdf/extract`,
+    );
+    const res = await fetch(`${this.pythonServiceUrl}/pdf/extract`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        pdf_base64: buffer.toString('base64'),
+        file_name: fileName,
+      }),
+      signal: AbortSignal.timeout(180_000),
     });
-
-    const textResult = await parser.getText();
-    const pageCount = textResult.total || 1;
-    const pages: Array<{ page: number; text: string }> = [];
-    const pagesNeedingOcr: number[] = [];
-
-    // Inspect each page individually: scanner apps (like CamScanner) embed short watermark
-    // text even on image-only pages, so strip watermarks before deciding if OCR is needed.
-    if (Array.isArray(textResult.pages) && textResult.pages.length > 0) {
-      for (let pIdx = 0; pIdx < textResult.pages.length; pIdx++) {
-        const pageNum = pIdx + 1;
-        const rawPageText = textResult.pages[pIdx].text || '';
-        const meaningfulText = rawPageText
-          .replace(/scanned\s+(by|with)\s+camscanner/gi, '')
-          .replace(/\s+/g, ' ')
-          .trim();
-
-        if (meaningfulText.length >= 80) {
-          pages.push({ page: pageNum, text: rawPageText });
-        } else {
-          pagesNeedingOcr.push(pageNum);
-        }
-      }
-    } else {
-      for (let p = 1; p <= pageCount; p++) pagesNeedingOcr.push(p);
+    if (!res.ok) {
+      const errText = await res.text().catch(() => res.statusText);
+      throw new Error(`Python PDF extraction failed (${res.status}): ${errText}`);
     }
-
-    // Render scanned/watermark-only pages at 1.5x scale for crisp table/number Vision OCR
-    if (pagesNeedingOcr.length > 0) {
-      this.logger.log(
-        `Pages [${pagesNeedingOcr.join(', ')}] in ${fileName} appear scanned/watermark-only; running Vision OCR...`,
-      );
-      try {
-        const shots = await parser.getScreenshot({ scale: 1.5, partial: pagesNeedingOcr });
-        if (Array.isArray(shots?.pages)) {
-          for (const shot of shots.pages) {
-            if (!shot.data) continue;
-            try {
-              const b64 = Buffer.from(shot.data).toString('base64');
-              const ocrText = await this.ollamaService.extractTextFromImage(b64);
-              if (ocrText) {
-                pages.push({ page: shot.pageNumber || 1, text: ocrText });
-              }
-            } catch (pageErr: any) {
-              this.logger.warn(
-                `Vision OCR error on page ${shot.pageNumber || '?'} of ${fileName}: ${pageErr.message}`,
-              );
-            }
-          }
-        }
-      } catch (shotErr: any) {
-        this.logger.warn(`Failed to render scanned PDF pages for ${fileName}: ${shotErr.message}`);
-      }
+    const data = (await res.json()) as ExtractedPdfResult;
+    if (typeof data.pageCount !== 'number' || !Array.isArray(data.pages)) {
+      throw new Error('Python PDF extraction returned an invalid payload');
     }
-
-    await parser.destroy?.();
-    pages.sort((a, b) => a.page - b.page);
-    return { pageCount, pages };
+    this.logger.log(
+      `Extracted ${data.pages.length}/${data.pageCount} pages from '${fileName}' via Python PyMuPDF/RapidOCR`,
+    );
+    return data;
   }
 }

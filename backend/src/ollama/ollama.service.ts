@@ -39,4 +39,9 @@ export class OllamaService {
   extractTextFromImage(base64Image: string): Promise<string> {
     return this.visionService.extractTextFromImage(base64Image);
   }
+
+  /** Rewrites a conversational image request into a clean visual diffusion prompt. */
+  refineImagePrompt(userMessage: string, model: string, previousPrompt?: string): Promise<string> {
+    return this.chatService.refineImagePrompt(userMessage, model, previousPrompt);
+  }
 }

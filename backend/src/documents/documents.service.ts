@@ -185,4 +185,9 @@ export class DocumentsService {
       pages: pageCount,
     };
   }
+
+  /** Extracts OCR text from a base64-encoded image via the Python RapidOCR service. */
+  extractTextFromImage(base64Image: string): Promise<string> {
+    return this.pdfExtractorService.extractTextFromImage(base64Image);
+  }
 }

@@ -136,7 +136,9 @@ export function useChatStream({
                 return {
                   ...c,
                   messages: c.messages.map((m) =>
-                    m.id === assistantMsgId ? { ...m, content: streamedContent } : m,
+                    m.id === assistantMsgId
+                      ? { ...m, content: streamedContent, statusText: undefined }
+                      : m,
                   ),
                 };
               }),
@@ -144,6 +146,19 @@ export function useChatStream({
             if (!showScrollBottom) {
               scrollToBottom(true);
             }
+          },
+          onStatus: (statusMessage: string) => {
+            setConversations((prev) =>
+              prev.map((c) => {
+                if (c.id !== targetConvId) return c;
+                return {
+                  ...c,
+                  messages: c.messages.map((m) =>
+                    m.id === assistantMsgId ? { ...m, statusText: statusMessage } : m,
+                  ),
+                };
+              }),
+            );
           },
           onCitations: (citationsList) => {
             if (citationsList && citationsList.length > 0) {

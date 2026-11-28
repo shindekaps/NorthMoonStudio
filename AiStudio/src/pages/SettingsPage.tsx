@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import type { AppSettings, ImageProviderType } from "../types";
+import type { AppSettings } from "../types";
 import { storageService } from "../services/storage";
 import { Button } from "../components/button/Button";
 import { TextInput } from "../components/TextInput/TextInput";
@@ -126,94 +126,23 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </div>
 
         <div className="settings-card">
-          <h2>Image Generation</h2>
-
-          <div className="setting-slider-group">
-            <div className="slider-label-row">
-              <label>Provider</label>
-              <span className="slider-hint">Used for /image prompts &amp; image tool calls</span>
-            </div>
-            <select
-              value={formState.imageGeneration?.provider || "sd-webui"}
-              onChange={(e) => {
-                const provider = e.target.value as ImageProviderType;
-                setFormState({
-                  ...formState,
-                  imageGeneration: {
-                    ...formState.imageGeneration,
-                    provider,
-                  },
-                });
-              }}
-              className="settings-select"
-            >
-              <option value="pollinations">Pollinations.ai (Zero-Config)</option>
-              <option value="sd-webui">Stable Diffusion WebUI (Local Automatic1111 / Forge)</option>
-              <option value="openai-compatible">OpenAI-Compatible Images API (/v1/images/generations)</option>
-              <option value="huggingface">Hugging Face Inference API</option>
-            </select>
-          </div>
+          <h2>Image Generation (Python Diffusers Server)</h2>
 
           <TextInput
-            label="Image Endpoint URL (Optional)"
+            label="Python Image Server URL (Optional)"
             value={formState.imageGeneration?.endpointUrl || ""}
             onChange={(e) =>
               setFormState({
                 ...formState,
                 imageGeneration: {
-                  provider: formState.imageGeneration?.provider || "pollinations",
                   ...formState.imageGeneration,
+                  provider: "python",
                   endpointUrl: e.target.value,
                 },
               })
             }
-            placeholder={
-              formState.imageGeneration?.provider === "sd-webui"
-                ? "http://127.0.0.1:7860"
-                : formState.imageGeneration?.provider === "openai-compatible"
-                  ? "https://api.openai.com/v1/images/generations"
-                  : formState.imageGeneration?.provider === "huggingface"
-                    ? "https://api-inference.huggingface.co/models/black-forest-labs/FLUX.1-schnell"
-                    : "https://image.pollinations.ai"
-            }
-            helperText="Leave blank to use the selected provider's default endpoint."
-          />
-
-          {(formState.imageGeneration?.provider === "openai-compatible" ||
-            formState.imageGeneration?.provider === "huggingface") && (
-            <TextInput
-              label="API Key"
-              type="password"
-              value={formState.imageGeneration?.apiKey || ""}
-              onChange={(e) =>
-                setFormState({
-                  ...formState,
-                  imageGeneration: {
-                    provider: formState.imageGeneration?.provider || "pollinations",
-                    ...formState.imageGeneration,
-                    apiKey: e.target.value,
-                  },
-                })
-              }
-              placeholder="sk-... or hf_..."
-              helperText="Stored locally in your browser settings."
-            />
-          )}
-
-          <TextInput
-            label="Image Model (Optional)"
-            value={formState.imageGeneration?.model || ""}
-            onChange={(e) =>
-              setFormState({
-                ...formState,
-                imageGeneration: {
-                  provider: formState.imageGeneration?.provider || "pollinations",
-                  ...formState.imageGeneration,
-                  model: e.target.value,
-                },
-              })
-            }
-            placeholder="flux, dall-e-3, black-forest-labs/FLUX.1-schnell"
+            placeholder="http://127.0.0.1:7860"
+            helperText="Leave blank to use the backend's default PYTHON_AI_URL (http://127.0.0.1:7860)."
           />
 
           <div className="setting-slider-group">
@@ -227,8 +156,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 setFormState({
                   ...formState,
                   imageGeneration: {
-                    provider: formState.imageGeneration?.provider || "pollinations",
                     ...formState.imageGeneration,
+                    provider: "python",
                     width: w,
                     height: h,
                   },

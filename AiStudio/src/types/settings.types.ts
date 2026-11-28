@@ -19,13 +19,9 @@ export interface ToastNotification {
 }
 
 /**
- * Supported image generation backend providers.
+ * Supported image generation backend provider (local Python Diffusers server).
  */
-export type ImageProviderType =
-  | "pollinations"
-  | "sd-webui"
-  | "openai-compatible"
-  | "huggingface";
+export type ImageProviderType = "python";
 
 /**
  * Configurable image generation provider settings.
@@ -33,7 +29,6 @@ export type ImageProviderType =
 export interface ImageGenerationSettings {
   provider: ImageProviderType;
   endpointUrl?: string;
-  apiKey?: string;
   model?: string;
   width?: number;
   height?: number;

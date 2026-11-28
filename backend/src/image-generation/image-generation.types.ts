@@ -1,11 +1,7 @@
 /**
- * Supported image generation backend providers.
+ * Supported image generation backend provider (local Python Diffusers server).
  */
-export type ImageProviderType =
-  | 'pollinations'
-  | 'sd-webui'
-  | 'openai-compatible'
-  | 'huggingface';
+export type ImageProviderType = 'python';
 
 /**
  * Per-request or user-configured image generation settings.
@@ -13,7 +9,6 @@ export type ImageProviderType =
 export interface ImageGenerationConfig {
   provider?: ImageProviderType;
   endpointUrl?: string;
-  apiKey?: string;
   model?: string;
   width?: number;
   height?: number;
@@ -46,13 +41,11 @@ export interface GeneratedImageResult {
 }
 
 /**
- * Metadata describing an available image generation provider.
+ * Metadata describing the image generation provider.
  */
 export interface ImageProviderInfo {
   id: ImageProviderType;
   name: string;
   description: string;
-  requiresApiKey: boolean;
-  defaultEndpoint?: string;
-  defaultModel?: string;
+  defaultEndpoint: string;
 }

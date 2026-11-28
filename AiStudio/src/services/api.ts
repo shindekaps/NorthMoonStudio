@@ -88,6 +88,7 @@ export const apiService = {
     imageConfig,
     signal,
     onChunk,
+    onStatus,
     onCitations,
     onToolCall,
     onDone,
@@ -104,6 +105,7 @@ export const apiService = {
     imageConfig?: ImageGenerationSettings;
     signal?: AbortSignal;
     onChunk: (delta: string) => void;
+    onStatus?: (message: string) => void;
     onCitations?: (citations: Citation[]) => void;
     onToolCall?: (tool: ToolCall) => void;
     onDone: () => void;
@@ -162,6 +164,8 @@ export const apiService = {
             const event = JSON.parse(trimmed);
             if (event.type === "chunk" && event.delta) {
               onChunk(event.delta);
+            } else if (event.type === "status" && event.message) {
+              onStatus?.(event.message);
             } else if (event.type === "citations" && event.citations) {
               onCitations?.(event.citations);
             } else if (event.type === "tool_call" && event.tool) {

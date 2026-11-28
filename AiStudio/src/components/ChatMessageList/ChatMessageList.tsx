@@ -80,7 +80,7 @@ export function ChatMessageList({
               {message.content ? (
                 <MarkdownContent content={message.content} />
               ) : isStreaming ? (
-                <span className="generating-hint">Thinking...</span>
+                <span className="generating-hint">{message.statusText || "Thinking..."}</span>
               ) : null}
             </div>
           </AssistantMessage>

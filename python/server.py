@@ -7,24 +7,62 @@ drop-in local backend for NorthMoon Studio without installing a full WebUI.
 import base64
 import io
 import os
+import re
+import time
 from threading import Lock
 from typing import List, Optional
 
+from dotenv import load_dotenv
+
+load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
+
+MODELS_DIR = os.getenv(
+    "IMAGE_MODELS_DIR",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "models"),
+)
+os.makedirs(MODELS_DIR, exist_ok=True)
+os.environ.setdefault("HF_HOME", MODELS_DIR)
+os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+
+import pymupdf
+import numpy as np
 import torch
 from diffusers import AutoPipelineForImage2Image, AutoPipelineForText2Image
 from fastapi import FastAPI, HTTPException
 from PIL import Image
 from pydantic import BaseModel, Field
+from rapidocr_onnxruntime import RapidOCR
 
 DEFAULT_MODEL = os.getenv("IMAGE_MODEL", "stabilityai/sdxl-turbo")
+DEFAULT_WIDTH = int(os.getenv("IMAGE_DEFAULT_WIDTH", "1024"))
+DEFAULT_HEIGHT = int(os.getenv("IMAGE_DEFAULT_HEIGHT", "1024"))
 HOST = os.getenv("HOST", "0.0.0.0")
 PORT = int(os.getenv("PORT", "7860"))
 
 app = FastAPI(title="NorthMoon Local Image Server", version="1.0.0")
 
 _pipe_lock = Lock()
+_ocr_lock = Lock()
 _txt2img_pipe = None
 _img2img_pipe = None
+_ocr_engine = None
+
+
+def _get_ocr_engine() -> RapidOCR:
+    global _ocr_engine
+    if _ocr_engine is None:
+        _ocr_engine = RapidOCR()
+    return _ocr_engine
+
+
+def _ocr_pil_image(image: Image.Image) -> str:
+    engine = _get_ocr_engine()
+    img_np = np.array(image.convert("RGB"))
+    result, _ = engine(img_np)
+    if not result:
+        return ""
+    lines = [item[1].strip() for item in result if len(item) >= 2 and item[1]]
+    return "\n".join(lines)
 
 
 def _get_device_and_dtype():
@@ -45,7 +83,7 @@ def _load_pipelines():
     device, dtype = _get_device_and_dtype()
     print(f"Loading diffusion model '{DEFAULT_MODEL}' on {device} ({dtype})...")
 
-    kwargs = {"torch_dtype": dtype, "use_safetensors": True}
+    kwargs = {"dtype": dtype, "use_safetensors": True, "cache_dir": MODELS_DIR}
     if dtype == torch.float16 and "sdxl" in DEFAULT_MODEL.lower():
         kwargs["variant"] = "fp16"
 
@@ -83,8 +121,8 @@ def _align_dim(val: int) -> int:
 class Txt2ImgRequest(BaseModel):
     prompt: str
     negative_prompt: str = ""
-    width: int = 512
-    height: int = 512
+    width: int = DEFAULT_WIDTH
+    height: int = DEFAULT_HEIGHT
     steps: int = 20
     guidance_scale: Optional[float] = None
 
@@ -94,10 +132,19 @@ class Img2ImgRequest(BaseModel):
     prompt: str
     negative_prompt: str = ""
     denoising_strength: float = 0.55
-    width: int = 512
-    height: int = 512
+    width: int = DEFAULT_WIDTH
+    height: int = DEFAULT_HEIGHT
     steps: int = 20
     guidance_scale: Optional[float] = None
+
+
+class OcrImageRequest(BaseModel):
+    image_base64: str
+
+
+class PdfExtractRequest(BaseModel):
+    pdf_base64: str
+    file_name: str = "document.pdf"
 
 
 @app.get("/health")
@@ -116,6 +163,11 @@ def txt2img(req: Txt2ImgRequest):
     if not req.prompt.strip():
         raise HTTPException(status_code=400, detail="Prompt is required")
 
+    print(
+        f"[IMG] Received txt2img request: prompt='{req.prompt[:80]}' ({req.width}x{req.height}, steps={req.steps})",
+        flush=True,
+    )
+    t0 = time.perf_counter()
     with _pipe_lock:
         pipe, _ = _load_pipelines()
         is_turbo = _is_turbo_model(DEFAULT_MODEL)
@@ -124,6 +176,11 @@ def txt2img(req: Txt2ImgRequest):
         width = _align_dim(req.width)
         height = _align_dim(req.height)
 
+        device, _ = _get_device_and_dtype()
+        print(
+            f"[IMG] Generating txt2img on {device} ({width}x{height}, steps={max(1, steps)})...",
+            flush=True,
+        )
         kwargs = {
             "prompt": req.prompt,
             "width": width,
@@ -136,6 +193,7 @@ def txt2img(req: Txt2ImgRequest):
 
         result = pipe(**kwargs)
         b64 = _pil_to_base64(result.images[0])
+        print(f"[IMG] txt2img completed in {time.perf_counter() - t0:.2f}s.", flush=True)
         return {"images": [b64]}
 
 
@@ -149,6 +207,11 @@ def img2img(req: Img2ImgRequest):
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Invalid init_image base64: {exc}")
 
+    print(
+        f"[IMG] Received img2img request: prompt='{req.prompt[:80]}' ({req.width}x{req.height}, strength={req.denoising_strength})",
+        flush=True,
+    )
+    t0 = time.perf_counter()
     with _pipe_lock:
         _, pipe = _load_pipelines()
         is_turbo = _is_turbo_model(DEFAULT_MODEL)
@@ -162,6 +225,11 @@ def img2img(req: Img2ImgRequest):
         steps = max(raw_steps, int(1 / strength) + 1) if is_turbo else raw_steps
         guidance = req.guidance_scale if req.guidance_scale is not None else (0.0 if is_turbo else 7.5)
 
+        device, _ = _get_device_and_dtype()
+        print(
+            f"[IMG] Generating img2img on {device} ({width}x{height}, steps={max(1, steps)}, strength={strength})...",
+            flush=True,
+        )
         kwargs = {
             "prompt": req.prompt,
             "image": init_image,
@@ -174,7 +242,67 @@ def img2img(req: Img2ImgRequest):
 
         result = pipe(**kwargs)
         b64 = _pil_to_base64(result.images[0])
+        print(f"[IMG] img2img completed in {time.perf_counter() - t0:.2f}s.", flush=True)
         return {"images": [b64]}
+
+
+@app.post("/ocr/image")
+def ocr_image(req: OcrImageRequest):
+    if not req.image_base64.strip():
+        raise HTTPException(status_code=400, detail="image_base64 is required")
+    try:
+        image = _base64_to_pil(req.image_base64)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid image_base64: {exc}")
+
+    with _ocr_lock:
+        print(f"[OCR] Running RapidOCR on image ({image.width}x{image.height})...")
+        text = _ocr_pil_image(image)
+        print(f"[OCR] Extracted {len(text)} chars from image.")
+    return {"text": text}
+
+
+@app.post("/pdf/extract")
+def extract_pdf(req: PdfExtractRequest):
+    if not req.pdf_base64.strip():
+        raise HTTPException(status_code=400, detail="pdf_base64 is required")
+
+    try:
+        raw_b64 = req.pdf_base64.split(",", 1)[1] if req.pdf_base64.strip().startswith("data:") else req.pdf_base64
+        pdf_bytes = base64.b64decode(raw_b64)
+        doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid PDF payload: {exc}")
+
+    pages = []
+    page_count = len(doc)
+    print(f"[PDF] Extracting '{req.file_name}' ({page_count} pages)...")
+
+    try:
+        with _ocr_lock:
+            for idx in range(page_count):
+                page = doc.load_page(idx)
+                raw_text = (page.get_text("text") or "").strip()
+                meaningful = re.sub(r"scanned\s+(?:by|with)\s+camscanner", "", raw_text, flags=re.IGNORECASE)
+                meaningful = re.sub(r"\s+", " ", meaningful).strip()
+
+                if len(meaningful) >= 80:
+                    print(f"[PDF] Page {idx + 1}/{page_count}: embedded text ({len(raw_text)} chars)")
+                    pages.append({"page": idx + 1, "text": raw_text})
+                else:
+                    # Render scanned / image-only page at 200 DPI and run RapidOCR
+                    print(f"[PDF] Page {idx + 1}/{page_count}: scanned/image-only -> running RapidOCR...")
+                    pix = page.get_pixmap(matrix=pymupdf.Matrix(200 / 72, 200 / 72), alpha=False)
+                    img = Image.open(io.BytesIO(pix.tobytes("png")))
+                    ocr_text = _ocr_pil_image(img)
+                    print(f"[PDF] Page {idx + 1}/{page_count}: RapidOCR extracted {len(ocr_text)} chars")
+                    if ocr_text.strip():
+                        pages.append({"page": idx + 1, "text": ocr_text})
+    finally:
+        doc.close()
+
+    print(f"[PDF] Finished '{req.file_name}': {len(pages)}/{page_count} pages extracted.")
+    return {"pageCount": page_count, "pages": pages}
 
 
 if __name__ == "__main__":

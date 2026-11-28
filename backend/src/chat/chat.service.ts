@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import type { Response } from 'express';
 import { OllamaService } from '../ollama/ollama.service';
 import { DocumentsService } from '../documents/documents.service';
@@ -23,6 +23,8 @@ export type {
  */
 @Injectable()
 export class ChatService {
+  private readonly logger = new Logger(ChatService.name);
+
   constructor(
     private readonly conversationsService: ConversationsService,
     private readonly attachmentExtractor: AttachmentExtractorService,
@@ -61,6 +63,25 @@ export class ChatService {
     this.conversationsService.updateConversation(id, updates);
   }
 
+  private findLastGeneratedImage(
+    convId: string,
+  ): { filename: string; base64: string; prompt?: string } | null {
+    const history = this.conversationsService.getMessageHistory(convId);
+    for (let i = history.length - 1; i >= 0; i--) {
+      if (history[i].role !== 'assistant') continue;
+      const content = history[i].content || '';
+      const match = /!\[([^\]]*)\]\(\/api\/images\/file\/([a-zA-Z0-9_.-]+)\)/.exec(content);
+      const fileMatch = match?.[2] || /\/api\/images\/file\/([a-zA-Z0-9_.-]+)/.exec(content)?.[1];
+      if (fileMatch) {
+        const base64 = this.imageGenerationService.getImageBase64(fileMatch);
+        if (base64) {
+          return { filename: fileMatch, base64, prompt: match?.[1] || undefined };
+        }
+      }
+    }
+    return null;
+  }
+
   /**
    * Streams an Ollama chat response over SSE while persisting user/assistant messages,
    * running safe inline tools, and optionally grounding on LanceDB RAG or attached files.
@@ -80,6 +101,12 @@ export class ChatService {
     this.conversationsService.ensureConversation(convId, model);
 
     // 1. Extract ephemeral per-message context from attached files (images, PDFs, text/code)
+    if (dto.attachments && dto.attachments.length > 0) {
+      this.logger.log(`Extracting ${dto.attachments.length} attachment(s) for ${convId}...`);
+      res.write(
+        `data: ${JSON.stringify({ type: 'status', message: 'Extracting text from attached files...' })}\n\n`,
+      );
+    }
     const {
       images: attachedImages,
       textContexts: attachedTextContexts,
@@ -99,21 +126,43 @@ export class ChatService {
     res.write(`data: ${JSON.stringify({ type: 'user_message_saved', messageId: userMsgId })}\n\n`);
 
     // 2b. Handle explicit /image commands, image-mode toggle, or natural-language image prompts (txt2img / img2img)
+    const lastGenerated = attachedImages.length === 0 ? this.findLastGeneratedImage(convId) : null;
     const imageIntent = this.imageGenerationService.detectImageGenerationIntent(
       dto.message,
       attachedImages.length > 0,
+      Boolean(lastGenerated),
     );
     if (dto.forceImageGeneration || imageIntent.isImageRequest) {
-      const imagePrompt = imageIntent.isImageRequest
+      const rawImagePrompt = imageIntent.isImageRequest
         ? imageIntent.prompt
         : dto.message.trim().replace(/^\/(?:image|imagine)\s+/i, '');
-      const initImageBase64 = attachedImages[0];
+      const startsFresh = /^(?:\/(?:image|imagine)\s+|(?:please\s+)?(?:generate|create|draw|make)\s+(?:a\s+)?new\b)/i.test(
+        dto.message.trim(),
+      );
+      const isEditingPrevious =
+        !attachedImages[0] &&
+        Boolean(lastGenerated) &&
+        Boolean(imageIntent.isEdit || (dto.forceImageGeneration && !startsFresh));
+      const initImageBase64 =
+        attachedImages[0] || (isEditingPrevious ? lastGenerated?.base64 : undefined);
+
+      res.write(
+        `data: ${JSON.stringify({ type: 'status', message: initImageBase64 ? 'Refining prompt & editing image...' : 'Refining prompt & generating image...' })}\n\n`,
+      );
+      const imagePrompt = await this.ollamaService.refineImagePrompt(
+        rawImagePrompt,
+        model,
+        isEditingPrevious ? lastGenerated?.prompt : undefined,
+      );
+      this.logger.log(
+        `Image generation triggered (${initImageBase64 ? 'img2img' : 'txt2img'}) for ${convId}; prompt="${imagePrompt}" -> Python server`,
+      );
       const startedAt = Date.now();
       try {
         const generated = await this.imageGenerationService.generateImage({
           ...dto.imageConfig,
           prompt: imagePrompt,
-          ...(initImageBase64 ? { initImageBase64 } : {}),
+          ...(initImageBase64 ? { initImageBase64, denoisingStrength: 0.6 } : {}),
         });
         const durationSec = ((Date.now() - startedAt) / 1000).toFixed(2);
         const toolCard = {
@@ -130,7 +179,8 @@ export class ChatService {
         };
         res.write(`data: ${JSON.stringify({ type: 'tool_call', tool: toolCard })}\n\n`);
 
-        const markdown = `![${imagePrompt}](${generated.imageUrl})\n\n*Generated with ${generated.provider}${generated.model ? ` (${generated.model})` : ''}*`;
+        const safeAlt = imagePrompt.replace(/[\r\n]+/g, ' ').replace(/[\[\]]/g, '').trim();
+        const markdown = `![${safeAlt}](${generated.imageUrl})\n\n*Generated with ${generated.provider}${generated.model ? ` (${generated.model})` : ''}*`;
         res.write(`data: ${JSON.stringify({ type: 'chunk', delta: markdown })}\n\n`);
 
         const assistantMsgId = `msg-${Date.now() + 1}`;
@@ -177,7 +227,7 @@ export class ChatService {
       prompt += `\n\nThe user has attached ${attachedImages.length} image(s) to this message. Inspect the attached image(s) directly to answer the user's request.`;
     }
     if (attachedTextContexts.length > 0) {
-      prompt += `\n\nAttached File Context for this message (use this directly to answer the user's request):\n${attachedTextContexts.join('\n\n')}`;
+      prompt += `\n\nAttached File Context for this message (answer STRICTLY using ONLY the topics, facts, and content below; do NOT invent outside topics or repeat sections):\n${attachedTextContexts.join('\n\n')}`;
     }
 
     // 5. Load ordered conversation history and attach images to the latest user turn
@@ -191,13 +241,22 @@ export class ChatService {
     let fullAssistantResponse = '';
     const executedTools: any[] = [];
 
-    // 6. Stream Ollama completion with native model-driven tool calling (no hardcoded regex)
+    // 6. Stream Ollama completion.
+    // Skip passing tool schemas when RAG citations or attached file contexts are already
+    // injected into the prompt so local models answer directly without emitting raw tool JSON.
+    const useTools = citations.length === 0 && !hasAttachments;
+    this.logger.log(`Streaming chat completion with model=${model} for ${convId} (tools=${useTools})...`);
+    res.write(`data: ${JSON.stringify({ type: 'status', message: 'Thinking...' })}\n\n`);
     await this.ollamaService.streamChat({
       model,
       messages,
       systemPrompt: prompt,
       temperature: dto.temperature ?? 0.7,
-      tools: this.toolsService.getToolDefinitions(),
+      tools: useTools
+        ? this.toolsService.getToolDefinitions({
+            includeDocumentSearch: false,
+          })
+        : undefined,
       onToolCalls: async (toolCalls) => {
         const results: string[] = [];
         for (const tc of toolCalls) {

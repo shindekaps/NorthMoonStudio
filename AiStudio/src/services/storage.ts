@@ -24,12 +24,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   systemPrompt:
     "You are NorthMoon Studio, a private, helpful engineering assistant running locally on the user's PC. Ground answers in provided context and verify all citations.",
   imageGeneration: {
-    provider: "sd-webui",
+    provider: "python",
     endpointUrl: "",
-    apiKey: "",
     model: "",
-    width: 512,
-    height: 512,
+    width: 1024,
+    height: 1024,
   },
 };
 

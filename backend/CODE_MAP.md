@@ -1,7 +1,7 @@
 # Backend Code Map (`backend/`)
 
 > **Runtime:** NestJS 12 (Express) on port `3001` (`src/main.ts`), ESM TypeScript, Vitest for tests.  
-> **External Integrations:** Local SQLite (`data/myai.db`), embedded LanceDB (`data/lancedb`), Ollama (`OLLAMA_URL`, default `http://host.docker.internal:11434`), sandboxed `notes/` directory.
+> **External Integrations:** Local SQLite (`data/myai.db`), embedded LanceDB (`data/lancedb`), Ollama (`OLLAMA_URL`, default `http://host.docker.internal:11434`), Python AI Server (`PYTHON_AI_URL`, default `http://127.0.0.1:7860` / `http://host.docker.internal:7860` for SD WebUI/Diffusers + PyMuPDF/RapidOCR), sandboxed `notes/` directory.
 
 ---
 

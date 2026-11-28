@@ -42,3 +42,5 @@ Thumbs.db
 .DS_Store
 
 python/.venv
+python/models/
+python/__pycache__/
