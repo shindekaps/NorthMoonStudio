@@ -82,8 +82,8 @@ export const DocumentsPage: React.FC<DocumentsPageProps> = ({
       return;
     }
 
-    if (file.size > 50 * 1024 * 1024) {
-      setUploadError("That file is over 50 MB. Choose a smaller PDF or split it.");
+    if (file.size > 10 * 1024 * 1024) {
+      setUploadError("That file is over 10 MB. Choose a smaller PDF or split it.");
       return;
     }
 

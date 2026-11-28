@@ -7,6 +7,7 @@ import {
   FileText,
   Image as ImageIcon,
   FileCode,
+  Wand2,
 } from "lucide-react";
 import type { ChatAttachment } from "../../types";
 import "./Composer.css";
@@ -14,7 +15,11 @@ import "./Composer.css";
 export interface ComposerProps {
   isStreaming?: boolean;
   placeholder?: string;
-  onSend?: (text: string, attachments?: ChatAttachment[]) => void;
+  onSend?: (
+    text: string,
+    attachments?: ChatAttachment[],
+    options?: { forceImageGeneration?: boolean },
+  ) => void;
   onStop?: () => void;
   disabled?: boolean;
 }
@@ -23,6 +28,7 @@ const ALL_ACCEPTED_FILES =
   "image/*,.pdf,.txt,.md,.csv,.json,.ts,.tsx,.js,.jsx,.py,.html,.css,.xml,.yaml,.yml,.sql,.sh,.log";
 const CODE_TEXT_ACCEPT =
   ".txt,.md,.csv,.json,.ts,.tsx,.js,.jsx,.py,.html,.css,.xml,.yaml,.yml,.sql,.sh,.log";
+const MAX_ATTACHMENT_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
 
 function readFileAsAttachment(file: File): Promise<ChatAttachment> {
   return new Promise((resolve, reject) => {
@@ -55,7 +61,9 @@ export const Composer: React.FC<ComposerProps> = ({
 }) => {
   const [value, setValue] = useState("");
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [isAttachMenuOpen, setIsAttachMenuOpen] = useState(false);
+  const [isImageMode, setIsImageMode] = useState(false);
   const [fileAccept, setFileAccept] = useState(ALL_ACCEPTED_FILES);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -98,7 +106,18 @@ export const Composer: React.FC<ComposerProps> = ({
   const handleFilesAdded = async (files: FileList | File[] | null) => {
     if (!files || files.length === 0) return;
     const fileArr = Array.from(files);
-    const parsed = await Promise.all(fileArr.map(readFileAsAttachment));
+    const oversized = fileArr.filter((f) => f.size > MAX_ATTACHMENT_SIZE_BYTES);
+    const valid = fileArr.filter((f) => f.size <= MAX_ATTACHMENT_SIZE_BYTES);
+
+    if (oversized.length > 0) {
+      const names = oversized.map((f) => f.name).join(", ");
+      setAttachmentError(`File size must not exceed 10 MB (${names}).`);
+    } else {
+      setAttachmentError(null);
+    }
+
+    if (valid.length === 0) return;
+    const parsed = await Promise.all(valid.map(readFileAsAttachment));
     setAttachments((prev) => [...prev, ...parsed]);
   };
 
@@ -112,9 +131,14 @@ export const Composer: React.FC<ComposerProps> = ({
     if (!hasText && !hasAtts) return;
 
     const textToSend = hasText ? value : "Please analyze the attached file(s).";
-    onSend?.(textToSend, hasAtts ? attachments : undefined);
+    onSend?.(
+      textToSend,
+      hasAtts ? attachments : undefined,
+      isImageMode ? { forceImageGeneration: true } : undefined,
+    );
     setValue("");
     setAttachments([]);
+    setIsImageMode(false);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -173,6 +197,19 @@ export const Composer: React.FC<ComposerProps> = ({
       />
 
       <div className="composer-box">
+        {attachmentError && (
+          <div className="composer-att-error" role="alert">
+            <span>{attachmentError}</span>
+            <button
+              type="button"
+              className="composer-att-remove"
+              onClick={() => setAttachmentError(null)}
+              aria-label="Dismiss file size error"
+            >
+              <X size={12} />
+            </button>
+          </div>
+        )}
         {attachments.length > 0 && (
           <div className="composer-attachments-bar">
             {attachments.map((att) => (
@@ -245,6 +282,17 @@ export const Composer: React.FC<ComposerProps> = ({
             </button>
           </div>
 
+          <button
+            type="button"
+            className={`composer-btn-attach ${isImageMode ? "active" : ""}`}
+            onClick={() => setIsImageMode((prev) => !prev)}
+            aria-pressed={isImageMode}
+            aria-label="Toggle image generation mode"
+            title="Generate Image mode (or type /image <prompt>)"
+          >
+            <Wand2 size={17} />
+          </button>
+
           <textarea
             ref={textareaRef}
             className="composer-textarea"
@@ -252,7 +300,9 @@ export const Composer: React.FC<ComposerProps> = ({
             onChange={(e) => setValue(e.target.value)}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
-            placeholder={placeholder}
+            placeholder={
+              isImageMode ? "Describe the image you want to generate..." : placeholder
+            }
             rows={1}
             disabled={disabled}
           />
@@ -273,7 +323,7 @@ export const Composer: React.FC<ComposerProps> = ({
 
       <div className="composer-hint">
         <span>
-          <kbd>Enter</kbd> sends &bull; <kbd>Shift + Enter</kbd> adds line &bull; Attach or paste PDF, image, or code
+          <kbd>Enter</kbd> sends &bull; <kbd>Shift + Enter</kbd> adds line &bull; <kbd>/image</kbd> generates image &bull; Attach or paste files (max 10 MB)
         </span>
       </div>
     </div>

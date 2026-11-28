@@ -4,6 +4,7 @@ import { OllamaService } from '../ollama/ollama.service';
 import { DocumentsService } from '../documents/documents.service';
 import { MemoryService } from '../memory/memory.service';
 import { ToolsService } from '../tools/tools.service';
+import { ImageGenerationService } from '../image-generation/image-generation.service';
 import { ConversationsService } from './conversations.service';
 import { AttachmentExtractorService } from './attachment-extractor.service';
 import type { ConversationDto, StreamChatDto } from './chat.types';
@@ -29,6 +30,7 @@ export class ChatService {
     private readonly documentsService: DocumentsService,
     private readonly memoryService: MemoryService,
     private readonly toolsService: ToolsService,
+    private readonly imageGenerationService: ImageGenerationService,
   ) {}
 
   getConversations(): ConversationDto[] {
@@ -96,6 +98,60 @@ export class ChatService {
     });
     res.write(`data: ${JSON.stringify({ type: 'user_message_saved', messageId: userMsgId })}\n\n`);
 
+    // 2b. Handle explicit /image commands, image-mode toggle, or natural-language image prompts (txt2img / img2img)
+    const imageIntent = this.imageGenerationService.detectImageGenerationIntent(
+      dto.message,
+      attachedImages.length > 0,
+    );
+    if (dto.forceImageGeneration || imageIntent.isImageRequest) {
+      const imagePrompt = imageIntent.isImageRequest
+        ? imageIntent.prompt
+        : dto.message.trim().replace(/^\/(?:image|imagine)\s+/i, '');
+      const initImageBase64 = attachedImages[0];
+      const startedAt = Date.now();
+      try {
+        const generated = await this.imageGenerationService.generateImage({
+          ...dto.imageConfig,
+          prompt: imagePrompt,
+          ...(initImageBase64 ? { initImageBase64 } : {}),
+        });
+        const durationSec = ((Date.now() - startedAt) / 1000).toFixed(2);
+        const toolCard = {
+          id: `tool-${Date.now()}-0`,
+          toolName: 'generate_image',
+          status: 'done',
+          duration: `${durationSec} s`,
+          args: {
+            prompt: imagePrompt,
+            provider: generated.provider,
+            mode: initImageBase64 ? 'img2img' : 'txt2img',
+          },
+          result: `Generated ${generated.width}x${generated.height} image via ${generated.provider}`,
+        };
+        res.write(`data: ${JSON.stringify({ type: 'tool_call', tool: toolCard })}\n\n`);
+
+        const markdown = `![${imagePrompt}](${generated.imageUrl})\n\n*Generated with ${generated.provider}${generated.model ? ` (${generated.model})` : ''}*`;
+        res.write(`data: ${JSON.stringify({ type: 'chunk', delta: markdown })}\n\n`);
+
+        const assistantMsgId = `msg-${Date.now() + 1}`;
+        this.conversationsService.saveMessage({
+          id: assistantMsgId,
+          conversationId: convId,
+          role: 'assistant',
+          content: markdown,
+          timestamp: nowStr,
+          toolCalls: [toolCard],
+        });
+        this.conversationsService.autoTitleIfNeeded(convId, dto.message);
+        res.write(`data: ${JSON.stringify({ type: 'done', messageId: assistantMsgId })}\n\n`);
+        res.end();
+      } catch (err: any) {
+        res.write(`data: ${JSON.stringify({ type: 'error', error: err.message })}\n\n`);
+        res.end();
+      }
+      return;
+    }
+
     // 3. Query LanceDB for relevant document chunks unless RAG is off or files are attached this turn
     const hasAttachments = attachedImages.length > 0 || attachedTextContexts.length > 0;
     const citations =
@@ -148,7 +204,7 @@ export class ChatService {
           const startedAt = Date.now();
           const toolName = tc.function?.name || 'unknown';
           const args = tc.function?.arguments || {};
-          const toolRes = await this.toolsService.execute(toolName, args);
+          const toolRes = await this.toolsService.execute(toolName, args, dto.imageConfig);
           const durationSec = ((Date.now() - startedAt) / 1000).toFixed(2);
 
           const toolCard = {
@@ -161,6 +217,11 @@ export class ChatService {
           };
           executedTools.push(toolCard);
           res.write(`data: ${JSON.stringify({ type: 'tool_call', tool: toolCard })}\n\n`);
+          if (toolRes.imageUrl) {
+            const imgMarkdown = `\n\n![${args.prompt || 'Generated image'}](${toolRes.imageUrl})\n\n`;
+            fullAssistantResponse += imgMarkdown;
+            res.write(`data: ${JSON.stringify({ type: 'chunk', delta: imgMarkdown })}\n\n`);
+          }
           results.push(toolRes.result);
         }
         return results;

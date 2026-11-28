@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { ChatService } from './chat.service';
+import type { StreamChatDto } from './chat.types';
 import { OllamaService } from '../ollama/ollama.service';
 
 /**
@@ -65,24 +66,7 @@ export class ChatController {
 
   /** Streams assistant tokens, tool calls, and optional RAG citations over Server-Sent Events (SSE). */
   @Post('chat/stream')
-  streamChat(
-    @Body()
-    body: {
-      conversationId: string;
-      message: string;
-      model?: string;
-      temperature?: number;
-      systemPrompt?: string;
-      ragEnabled?: boolean;
-      attachments?: Array<{
-        name: string;
-        mimeType: string;
-        size: number;
-        base64: string;
-      }>;
-    },
-    @Res() res: Response,
-  ) {
+  streamChat(@Body() body: StreamChatDto, @Res() res: Response) {
     return this.chatService.streamChat(res, body);
   }
 }

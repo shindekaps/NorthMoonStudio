@@ -1,5 +1,5 @@
 import type { ComponentPropsWithoutRef, ReactNode } from "react";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { CodeBlock } from "../CodeBlock/CodeBlock";
 
@@ -11,13 +11,24 @@ export interface MarkdownContentProps {
 }
 
 /**
+ * Allows standard URLs plus `data:image/*` URLs for generated images.
+ */
+function transformMarkdownUrl(url: string): string {
+  if (url.startsWith("data:image/")) {
+    return url;
+  }
+  return defaultUrlTransform(url);
+}
+
+/**
  * Renders GitHub-flavored Markdown with syntax-highlighted `CodeBlock`
- * components for fenced or multi-line code blocks.
+ * components for fenced or multi-line code blocks, and styled image frames.
  */
 export function MarkdownContent({ content }: MarkdownContentProps) {
   return (
     <ReactMarkdown
       remarkPlugins={[remarkGfm]}
+      urlTransform={transformMarkdownUrl}
       components={{
         code({ className, children, ...props }: ComponentPropsWithoutRef<"code">) {
           const match = /language-(\w+)/.exec(className || "");
@@ -39,6 +50,24 @@ export function MarkdownContent({ content }: MarkdownContentProps) {
         },
         pre({ children }: { children?: ReactNode }) {
           return <>{children}</>;
+        },
+        img({ src, alt }: ComponentPropsWithoutRef<"img">) {
+          if (!src) return null;
+          return (
+            <span className="msg-generated-image-wrap">
+              <img src={src} alt={alt || "Generated image"} className="msg-generated-image" />
+              <span className="msg-generated-image-footer">
+                {alt && <span className="msg-generated-image-caption">{alt}</span>}
+                <a
+                  href={src}
+                  download={`generated-image-${Date.now()}.png`}
+                  className="msg-generated-image-download"
+                >
+                  Download
+                </a>
+              </span>
+            </span>
+          );
         },
       }}
     >

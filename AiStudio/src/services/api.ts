@@ -6,6 +6,7 @@ import type {
   Citation,
   ToolCall,
   ChatAttachment,
+  ImageGenerationSettings,
 } from "../types";
 
 const API_BASE = "/api";
@@ -83,6 +84,8 @@ export const apiService = {
     systemPrompt,
     ragEnabled = true,
     attachments,
+    forceImageGeneration,
+    imageConfig,
     signal,
     onChunk,
     onCitations,
@@ -97,6 +100,8 @@ export const apiService = {
     systemPrompt?: string;
     ragEnabled?: boolean;
     attachments?: ChatAttachment[];
+    forceImageGeneration?: boolean;
+    imageConfig?: ImageGenerationSettings;
     signal?: AbortSignal;
     onChunk: (delta: string) => void;
     onCitations?: (citations: Citation[]) => void;
@@ -122,6 +127,8 @@ export const apiService = {
           temperature,
           systemPrompt,
           ragEnabled,
+          ...(forceImageGeneration ? { forceImageGeneration: true } : {}),
+          ...(imageConfig ? { imageConfig } : {}),
           ...(payloadAttachments && payloadAttachments.length > 0
             ? { attachments: payloadAttachments }
             : {}),

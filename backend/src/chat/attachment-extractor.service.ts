@@ -56,6 +56,10 @@ export class AttachmentExtractorService {
             .join('\n\n');
           if (combined.trim()) {
             textContexts.push(`[Attached PDF: ${att.name}]\n${combined}`);
+          } else {
+            textContexts.push(
+              `[Attached PDF: ${att.name} - no text could be extracted; if this is a scanned/image-only PDF, verify that a vision model (such as gemma4:e4b) is available in Ollama]`,
+            );
           }
         } catch (err: any) {
           textContexts.push(`[Attached PDF: ${att.name} - extraction error: ${err.message}]`);

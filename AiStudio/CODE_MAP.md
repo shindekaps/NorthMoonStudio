@@ -124,7 +124,7 @@ flowchart LR
 - `types/chat.types.ts` — `Citation`, `SourceItem`, `ToolCall`, `FeedbackData`, `ChatAttachment`, `Message`, `Conversation`
 - `types/knowledge.types.ts` — `DocumentChunk`, `DocumentItem`, `MemoryRule`
 - `types/feedback.types.ts` — `FeedbackLogItem`
-- `types/settings.types.ts` — `AppTab`, `ThemeMode`, `ToastNotification`, `AppSettings`
+- `types/settings.types.ts` — `AppTab`, `ThemeMode`, `ToastNotification`, `ImageProviderType`, `ImageGenerationSettings`, `AppSettings`
 - `types/index.ts` — barrel re-exporting all domain type modules
 
 ---

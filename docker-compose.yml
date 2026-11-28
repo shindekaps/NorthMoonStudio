@@ -13,6 +13,10 @@ services:
       # Connects to native Windows/macOS Ollama by default for full host GPU speed.
       # If using the optional `with-ollama` profile below, change to http://ollama:11434
       - OLLAMA_URL=${OLLAMA_URL:-http://host.docker.internal:11434}
+      - IMAGE_PROVIDER=${IMAGE_PROVIDER:-sd-webui}
+      - SD_WEBUI_URL=${SD_WEBUI_URL:-http://host.docker.internal:7860}
+      - IMAGE_PROVIDER=${IMAGE_PROVIDER:-sd-webui}
+      - SD_WEBUI_URL=${SD_WEBUI_URL:-http://host.docker.internal:7860}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:

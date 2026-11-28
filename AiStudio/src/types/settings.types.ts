@@ -19,6 +19,27 @@ export interface ToastNotification {
 }
 
 /**
+ * Supported image generation backend providers.
+ */
+export type ImageProviderType =
+  | "pollinations"
+  | "sd-webui"
+  | "openai-compatible"
+  | "huggingface";
+
+/**
+ * Configurable image generation provider settings.
+ */
+export interface ImageGenerationSettings {
+  provider: ImageProviderType;
+  endpointUrl?: string;
+  apiKey?: string;
+  model?: string;
+  width?: number;
+  height?: number;
+}
+
+/**
  * Global runtime and model configuration persisted in localStorage.
  */
 export interface AppSettings {
@@ -30,4 +51,5 @@ export interface AppSettings {
   memoryEnabled: boolean;
   ragEnabled?: boolean;
   systemPrompt: string;
+  imageGeneration?: ImageGenerationSettings;
 }

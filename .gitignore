@@ -40,3 +40,5 @@ pnpm-debug.log*
 *.sw?
 Thumbs.db
 .DS_Store
+
+python/.venv

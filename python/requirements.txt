@@ -1,0 +1,10 @@
+# Install PyTorch with CUDA 12.8 first for GPU acceleration (supports RTX 50xx sm_120 and older):
+#   pip install torch --index-url https://download.pytorch.org/whl/cu128
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+diffusers>=0.31.0
+transformers>=4.46.0
+accelerate>=1.0.0
+safetensors>=0.4.5
+pillow>=10.4.0
+torch

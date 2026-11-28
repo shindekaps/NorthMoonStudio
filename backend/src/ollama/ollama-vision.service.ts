@@ -30,33 +30,46 @@ export class OllamaVisionService {
     );
     if (!visionModel) return '';
 
-    const res = await fetch(`${this.baseUrl}/api/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: visionModel.id,
-        stream: false,
-        think: false,
-        keep_alive: '30m',
-        options: { temperature: 0 },
-        messages: [
-          {
-            role: 'user',
-            content:
-              'Extract all visible text, headers, numbers, dates, totals, and tables from this document image verbatim. Format tables as Markdown tables preserving exact column headers (such as Max, Min, Obt) and row alignment. Never guess or invent numbers.',
-            images: [base64Image],
-          },
-        ],
-      }),
-    });
+    const attempts = [
+      { temperature: 0, repeat_penalty: 1.15, num_predict: 2048 },
+      { temperature: 0.1, repeat_penalty: 1.25, num_predict: 2048 },
+    ];
 
-    if (!res.ok) {
+    for (let i = 0; i < attempts.length; i++) {
+      const res = await fetch(`${this.baseUrl}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: visionModel.id,
+          stream: false,
+          think: false,
+          keep_alive: '30m',
+          options: attempts[i],
+          messages: [
+            {
+              role: 'user',
+              content:
+                'Extract all visible text, headers, numbers, dates, totals, and tables from this document image verbatim. Format tables as Markdown tables preserving exact column headers (such as Max, Min, Obt) and row alignment. Never guess or invent numbers.',
+              images: [base64Image],
+            },
+          ],
+        }),
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        return (data.message?.content || '').trim();
+      }
+
       const errText = await res.text();
-      this.logger.warn(`Vision OCR failed (${visionModel.id}): ${res.status} ${errText}`);
-      return '';
+      this.logger.warn(
+        `Vision OCR attempt ${i + 1} failed (${visionModel.id}): ${res.status} ${errText}`,
+      );
+      if (res.status !== 500 || i === attempts.length - 1) {
+        return '';
+      }
     }
 
-    const data = await res.json();
-    return (data.message?.content || '').trim();
+    return '';
   }
 }

@@ -28,7 +28,11 @@ export interface ChatWorkbenchProps {
   onOpenSettings: () => void;
   onCloseMobileMenu: () => void;
   onCloseSources: () => void;
-  onSendMessage: (text: string, attachments?: ChatAttachment[]) => void;
+  onSendMessage: (
+    text: string,
+    attachments?: ChatAttachment[],
+    options?: { forceImageGeneration?: boolean },
+  ) => void;
   onStopStreaming: () => void;
   onRegenerate: () => void;
   onFeedback: (messageId: string, ratingType: "good" | "needs_work") => void;

@@ -87,21 +87,31 @@ export class PdfExtractorService {
       for (let p = 1; p <= pageCount; p++) pagesNeedingOcr.push(p);
     }
 
-    // Render scanned/watermark-only pages at 2x scale for crisp table/number Vision OCR
+    // Render scanned/watermark-only pages at 1.5x scale for crisp table/number Vision OCR
     if (pagesNeedingOcr.length > 0) {
       this.logger.log(
         `Pages [${pagesNeedingOcr.join(', ')}] in ${fileName} appear scanned/watermark-only; running Vision OCR...`,
       );
-      const shots = await parser.getScreenshot({ scale: 2, partial: pagesNeedingOcr });
-      if (Array.isArray(shots?.pages)) {
-        for (const shot of shots.pages) {
-          if (!shot.data) continue;
-          const b64 = Buffer.from(shot.data).toString('base64');
-          const ocrText = await this.ollamaService.extractTextFromImage(b64);
-          if (ocrText) {
-            pages.push({ page: shot.pageNumber || 1, text: ocrText });
+      try {
+        const shots = await parser.getScreenshot({ scale: 1.5, partial: pagesNeedingOcr });
+        if (Array.isArray(shots?.pages)) {
+          for (const shot of shots.pages) {
+            if (!shot.data) continue;
+            try {
+              const b64 = Buffer.from(shot.data).toString('base64');
+              const ocrText = await this.ollamaService.extractTextFromImage(b64);
+              if (ocrText) {
+                pages.push({ page: shot.pageNumber || 1, text: ocrText });
+              }
+            } catch (pageErr: any) {
+              this.logger.warn(
+                `Vision OCR error on page ${shot.pageNumber || '?'} of ${fileName}: ${pageErr.message}`,
+              );
+            }
           }
         }
+      } catch (shotErr: any) {
+        this.logger.warn(`Failed to render scanned PDF pages for ${fileName}: ${shotErr.message}`);
       }
     }
 

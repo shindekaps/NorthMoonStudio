@@ -74,7 +74,7 @@ export const DropZone: React.FC<DropZoneProps> = ({
             {isDragOver ? "Release to upload" : "Drop a PDF here"}
           </div>
           <div className="dropzone-subtitle">or browse files from your computer</div>
-          <span className="dropzone-hint">Max file size 50 MB &bull; PDFs only</span>
+          <span className="dropzone-hint">Max file size 10 MB &bull; PDFs only</span>
         </div>
       )}
     </div>

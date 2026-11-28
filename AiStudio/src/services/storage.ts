@@ -23,6 +23,14 @@ export const DEFAULT_SETTINGS: AppSettings = {
   ragEnabled: true,
   systemPrompt:
     "You are NorthMoon Studio, a private, helpful engineering assistant running locally on the user's PC. Ground answers in provided context and verify all citations.",
+  imageGeneration: {
+    provider: "sd-webui",
+    endpointUrl: "",
+    apiKey: "",
+    model: "",
+    width: 512,
+    height: 512,
+  },
 };
 
 const INITIAL_CONVERSATIONS: Conversation[] = [
@@ -65,7 +73,35 @@ export const storageService = {
   },
 
   saveConversations(conversations: Conversation[]) {
-    localStorage.setItem(CONVERSATIONS_KEY, JSON.stringify(conversations));
+    const sanitize = (convs: Conversation[], keepPreviews: boolean) =>
+      convs.map((conv) => ({
+        ...conv,
+        messages: conv.messages.map((msg) => {
+          if (!msg.attachments || msg.attachments.length === 0) return msg;
+          return {
+            ...msg,
+            attachments: msg.attachments.map(({ base64: _b64, previewUrl, ...rest }) => ({
+              ...rest,
+              base64: "",
+              ...(keepPreviews && previewUrl && previewUrl.length < 65_536 ? { previewUrl } : {}),
+            })),
+          };
+        }),
+      }));
+
+    try {
+      localStorage.setItem(CONVERSATIONS_KEY, JSON.stringify(sanitize(conversations, true)));
+    } catch {
+      try {
+        // Fallback: drop image preview data URLs and keep only the 20 most recent conversations
+        localStorage.setItem(
+          CONVERSATIONS_KEY,
+          JSON.stringify(sanitize(conversations.slice(0, 20), false)),
+        );
+      } catch {
+        // Ignore if localStorage is completely full or disabled; backend SQLite remains authoritative
+      }
+    }
   },
 
   getActiveConversationId(): string {
