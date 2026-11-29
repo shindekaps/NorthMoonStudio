@@ -3,6 +3,7 @@ import { OllamaModelsService } from './ollama-models.service';
 import { OllamaEmbeddingsService } from './ollama-embeddings.service';
 import { OllamaVisionService } from './ollama-vision.service';
 import { OllamaChatService } from './ollama-chat.service';
+import type { VisualDesignSpecJson } from '../pdf-generation/design-spec.template';
 import type { OllamaModelInfo, StreamChatParams } from './ollama.types';
 
 export type { OllamaModelInfo, OllamaChatMessage, StreamChatParams } from './ollama.types';
@@ -40,8 +41,17 @@ export class OllamaService {
     return this.visionService.extractTextFromImage(base64Image);
   }
 
-  /** Rewrites a conversational image request into a clean visual diffusion prompt. */
-  refineImagePrompt(userMessage: string, model: string, previousPrompt?: string): Promise<string> {
-    return this.chatService.refineImagePrompt(userMessage, model, previousPrompt);
+  /** Unloads any loaded non-embedding Ollama models from GPU VRAM except `keepModel`. */
+  unloadOtherModels(keepModel?: string): Promise<string[]> {
+    return this.modelsService.unloadOtherModels(keepModel);
+  }
+
+  /** Generates a structured Visual Design Specification JSON via Ollama. */
+  generateVisualDesignSpecJson(
+    userPrompt: string,
+    model: string,
+    conversationContext?: string,
+  ): Promise<VisualDesignSpecJson | null> {
+    return this.chatService.generateVisualDesignSpecJson(userPrompt, model, conversationContext);
   }
 }

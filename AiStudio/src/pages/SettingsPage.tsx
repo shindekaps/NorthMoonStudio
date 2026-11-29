@@ -125,53 +125,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </span>
         </div>
 
-        <div className="settings-card">
-          <h2>Image Generation (Python Diffusers Server)</h2>
-
-          <TextInput
-            label="Python Image Server URL (Optional)"
-            value={formState.imageGeneration?.endpointUrl || ""}
-            onChange={(e) =>
-              setFormState({
-                ...formState,
-                imageGeneration: {
-                  ...formState.imageGeneration,
-                  provider: "python",
-                  endpointUrl: e.target.value,
-                },
-              })
-            }
-            placeholder="http://127.0.0.1:7860"
-            helperText="Leave blank to use the backend's default PYTHON_AI_URL (http://127.0.0.1:7860)."
-          />
-
-          <div className="setting-slider-group">
-            <div className="slider-label-row">
-              <label>Output Resolution</label>
-            </div>
-            <select
-              value={`${formState.imageGeneration?.width || 1024}x${formState.imageGeneration?.height || 1024}`}
-              onChange={(e) => {
-                const [w, h] = e.target.value.split("x").map((n) => parseInt(n, 10));
-                setFormState({
-                  ...formState,
-                  imageGeneration: {
-                    ...formState.imageGeneration,
-                    provider: "python",
-                    width: w,
-                    height: h,
-                  },
-                });
-              }}
-              className="settings-select"
-            >
-              <option value="512x512">512 × 512 (Fast)</option>
-              <option value="768x768">768 × 768 (Balanced)</option>
-              <option value="1024x1024">1024 × 1024 (High Quality)</option>
-            </select>
-          </div>
-        </div>
-
         <div className="settings-actions">
           <Button variant="primary" type="submit" icon={<Save size={16} />}>
             {saveToast ? "Saved Settings!" : "Save Settings"}

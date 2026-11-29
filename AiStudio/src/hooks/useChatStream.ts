@@ -59,11 +59,7 @@ export function useChatStream({
   }, []);
 
   const sendMessage = useCallback(
-    async (
-      text: string,
-      attachments?: ChatAttachment[],
-      options?: { forceImageGeneration?: boolean },
-    ) => {
+    async (text: string, attachments?: ChatAttachment[]) => {
       if ((!text.trim() && (!attachments || attachments.length === 0)) || isStreaming) {
         return;
       }
@@ -125,8 +121,6 @@ export function useChatStream({
           systemPrompt: settings.systemPrompt,
           ragEnabled: isRagEnabled,
           attachments,
-          forceImageGeneration: options?.forceImageGeneration,
-          imageConfig: settings.imageGeneration,
           signal: abortControllerRef.current.signal,
           onChunk: (delta: string) => {
             streamedContent += delta;

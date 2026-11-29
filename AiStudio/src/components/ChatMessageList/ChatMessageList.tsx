@@ -55,6 +55,7 @@ export function ChatMessageList({
           <AssistantMessage
             key={message.id}
             modelName={modelName}
+            rawContent={message.content}
             isStreaming={isStreaming && isLatest}
             isLatest={isLatest}
             onRegenerate={isLatest ? onRegenerate : undefined}

@@ -1,9 +1,11 @@
 import React, { useState } from "react";
-import { Copy, Check, RotateCw, ThumbsUp, ThumbsDown, Edit3 } from "lucide-react";
+import { Copy, Check, RotateCw, ThumbsUp, ThumbsDown, Edit3, FileDown } from "lucide-react";
+import { apiService } from "../../services/api";
 import "./AssistantMessage.css";
 
 export interface AssistantMessageProps {
   modelName?: string;
+  rawContent?: string;
   isStreaming?: boolean;
   isLatest?: boolean;
   children: React.ReactNode;
@@ -14,6 +16,7 @@ export interface AssistantMessageProps {
 
 export const AssistantMessage: React.FC<AssistantMessageProps> = ({
   modelName = "Assistant",
+  rawContent,
   isStreaming = false,
   isLatest = false,
   children,
@@ -22,13 +25,37 @@ export const AssistantMessage: React.FC<AssistantMessageProps> = ({
   onFeedback,
 }) => {
   const [copied, setCopied] = useState(false);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [feedback, setFeedback] = useState<"good" | "needs_work" | null>(null);
 
   const handleCopy = () => {
-    // In a real app, copy plain text from ref
-    navigator.clipboard?.writeText(typeof children === "string" ? children : "");
+    const textToCopy = rawContent ?? (typeof children === "string" ? children : "");
+    navigator.clipboard?.writeText(textToCopy);
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
+  };
+
+  const handleExportPdf = async () => {
+    const content = rawContent?.trim();
+    if (!content || isExportingPdf) return;
+    setIsExportingPdf(true);
+    try {
+      const result = await apiService.generatePdf({
+        title: "NorthMoon Studio Export",
+        content,
+      });
+      const link = document.createElement("a");
+      link.href = result.pdfUrl;
+      link.download = result.filename;
+      link.target = "_blank";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } catch {
+      // Non-fatal
+    } finally {
+      setIsExportingPdf(false);
+    }
   };
 
   const handleFeedback = (type: "good" | "needs_work") => {
@@ -57,6 +84,20 @@ export const AssistantMessage: React.FC<AssistantMessageProps> = ({
           {copied ? <Check size={14} /> : <Copy size={14} />}
           <span>{copied ? "Copied" : "Copy"}</span>
         </button>
+
+        {rawContent && !isStreaming && (
+          <button
+            type="button"
+            className="toolbar-btn"
+            onClick={handleExportPdf}
+            disabled={isExportingPdf}
+            aria-label="Save as PDF"
+            title="Compile and download as PDF"
+          >
+            <FileDown size={14} />
+            <span>{isExportingPdf ? "Exporting..." : "Save PDF"}</span>
+          </button>
+        )}
 
         {onRegenerate && (
           <button

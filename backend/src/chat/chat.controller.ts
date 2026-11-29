@@ -61,6 +61,9 @@ export class ChatController {
     @Body() body: { title?: string; model?: string; category?: string },
   ) {
     this.chatService.updateConversation(id, body);
+    if (body.model) {
+      void this.ollamaService.unloadOtherModels(body.model);
+    }
     return { success: true, id };
   }
 

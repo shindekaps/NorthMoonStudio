@@ -10,14 +10,26 @@ export class OllamaModelsService {
   private readonly logger = new Logger(OllamaModelsService.name);
   private readonly baseUrl = process.env.OLLAMA_URL || 'http://127.0.0.1:11434';
 
-  /** Queries Ollama `/api/tags` and maps raw entries into `OllamaModelInfo` records. */
+  /** Queries Ollama `/api/tags` and `/api/ps` and maps raw entries into `OllamaModelInfo` records. */
   async listModels(): Promise<{ models: OllamaModelInfo[]; isConnected: boolean }> {
     try {
-      const res = await fetch(`${this.baseUrl}/api/tags`);
+      const [res, psRes] = await Promise.all([
+        fetch(`${this.baseUrl}/api/tags`),
+        fetch(`${this.baseUrl}/api/ps`).catch(() => null),
+      ]);
       if (!res.ok) {
         throw new Error(`Ollama returned status ${res.status}`);
       }
       const data = await res.json();
+      const loadedNames = new Set<string>();
+      if (psRes?.ok) {
+        const psData = await psRes.json().catch(() => null);
+        if (Array.isArray(psData?.models)) {
+          for (const lm of psData.models) {
+            if (lm?.name) loadedNames.add(lm.name);
+          }
+        }
+      }
       if (Array.isArray(data.models)) {
         const models: OllamaModelInfo[] = data.models.map((m: any) => {
           const caps: string[] = Array.isArray(m.capabilities) ? m.capabilities : [];
@@ -52,7 +64,7 @@ export class OllamaModelsService {
             family: m.details?.family,
             capabilities: caps,
             isChatModel,
-            isLoaded: true,
+            isLoaded: loadedNames.has(m.name),
           };
         });
         return { models, isConnected: true };
@@ -61,6 +73,52 @@ export class OllamaModelsService {
     } catch (err: any) {
       this.logger.error(`Ollama connection error: ${err.message}`);
       return { models: [], isConnected: false };
+    }
+  }
+
+  /**
+   * Unloads any currently loaded Ollama chat/vision models from GPU VRAM except
+   * `keepModel` (and tiny embedding models), using `keep_alive: 0`.
+   */
+  async unloadOtherModels(keepModel?: string): Promise<string[]> {
+    try {
+      const psRes = await fetch(`${this.baseUrl}/api/ps`, {
+        signal: AbortSignal.timeout(5_000),
+      });
+      if (!psRes.ok) return [];
+      const psData = await psRes.json();
+      const loaded: Array<{ name?: string }> = Array.isArray(psData?.models) ? psData.models : [];
+
+      const toUnload = loaded
+        .map((m) => m.name || '')
+        .filter(
+          (name) =>
+            Boolean(name) &&
+            name !== keepModel &&
+            !name.toLowerCase().includes('embed'),
+        );
+
+      if (toUnload.length === 0) return [];
+
+      await Promise.all(
+        toUnload.map(async (modelName) => {
+          try {
+            await fetch(`${this.baseUrl}/api/generate`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ model: modelName, keep_alive: 0 }),
+              signal: AbortSignal.timeout(5_000),
+            });
+            this.logger.log(`Unloaded previous model '${modelName}' from GPU VRAM`);
+          } catch (err: any) {
+            this.logger.warn(`Failed to unload model '${modelName}': ${err.message}`);
+          }
+        }),
+      );
+
+      return toUnload;
+    } catch {
+      return [];
     }
   }
 }

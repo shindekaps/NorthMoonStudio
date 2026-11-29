@@ -7,7 +7,6 @@ import {
   FileText,
   Image as ImageIcon,
   FileCode,
-  Wand2,
 } from "lucide-react";
 import type { ChatAttachment } from "../../types";
 import "./Composer.css";
@@ -15,11 +14,7 @@ import "./Composer.css";
 export interface ComposerProps {
   isStreaming?: boolean;
   placeholder?: string;
-  onSend?: (
-    text: string,
-    attachments?: ChatAttachment[],
-    options?: { forceImageGeneration?: boolean },
-  ) => void;
+  onSend?: (text: string, attachments?: ChatAttachment[]) => void;
   onStop?: () => void;
   disabled?: boolean;
 }
@@ -63,7 +58,6 @@ export const Composer: React.FC<ComposerProps> = ({
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [isAttachMenuOpen, setIsAttachMenuOpen] = useState(false);
-  const [isImageMode, setIsImageMode] = useState(false);
   const [fileAccept, setFileAccept] = useState(ALL_ACCEPTED_FILES);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -131,14 +125,9 @@ export const Composer: React.FC<ComposerProps> = ({
     if (!hasText && !hasAtts) return;
 
     const textToSend = hasText ? value : "Please analyze the attached file(s).";
-    onSend?.(
-      textToSend,
-      hasAtts ? attachments : undefined,
-      isImageMode ? { forceImageGeneration: true } : undefined,
-    );
+    onSend?.(textToSend, hasAtts ? attachments : undefined);
     setValue("");
     setAttachments([]);
-    setIsImageMode(false);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -282,17 +271,6 @@ export const Composer: React.FC<ComposerProps> = ({
             </button>
           </div>
 
-          <button
-            type="button"
-            className={`composer-btn-attach ${isImageMode ? "active" : ""}`}
-            onClick={() => setIsImageMode((prev) => !prev)}
-            aria-pressed={isImageMode}
-            aria-label="Toggle image generation mode"
-            title="Generate Image mode (or type /image <prompt>)"
-          >
-            <Wand2 size={17} />
-          </button>
-
           <textarea
             ref={textareaRef}
             className="composer-textarea"
@@ -300,9 +278,7 @@ export const Composer: React.FC<ComposerProps> = ({
             onChange={(e) => setValue(e.target.value)}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
-            placeholder={
-              isImageMode ? "Describe the image you want to generate..." : placeholder
-            }
+            placeholder={placeholder}
             rows={1}
             disabled={disabled}
           />
@@ -323,7 +299,7 @@ export const Composer: React.FC<ComposerProps> = ({
 
       <div className="composer-hint">
         <span>
-          <kbd>Enter</kbd> sends &bull; <kbd>Shift + Enter</kbd> adds line &bull; <kbd>/image</kbd> generates image &bull; Attach or paste files (max 10 MB)
+          <kbd>Enter</kbd> sends &bull; <kbd>Shift + Enter</kbd> adds line &bull; Attach or paste files (max 10 MB)
         </span>
       </div>
     </div>

@@ -162,7 +162,7 @@ export function useAppData({ showToast }: UseAppDataOptions) {
   }, [activeConversation?.model, settings.defaultModel]);
 
   const updateConversationModel = useCallback(
-    (modelId: string) => {
+    async (modelId: string) => {
       if (!activeConversation) return;
       setConversations((prev) => {
         const next = prev.map((c) =>
@@ -171,9 +171,14 @@ export function useAppData({ showToast }: UseAppDataOptions) {
         storageService.saveConversations(next);
         return next;
       });
-      apiService.updateConversation(activeConversation.id, { model: modelId }).catch(() => {});
+      try {
+        await apiService.updateConversation(activeConversation.id, { model: modelId });
+        showToast("info", `Switched to ${modelId} (previous models unloaded from GPU)`);
+      } catch {
+        // Offline fallback
+      }
     },
-    [activeConversation],
+    [activeConversation, showToast],
   );
 
   const ensureValidModel = useCallback(

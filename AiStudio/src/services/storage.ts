@@ -23,13 +23,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   ragEnabled: true,
   systemPrompt:
     "You are NorthMoon Studio, a private, helpful engineering assistant running locally on the user's PC. Ground answers in provided context and verify all citations.",
-  imageGeneration: {
-    provider: "python",
-    endpointUrl: "",
-    model: "",
-    width: 1024,
-    height: 1024,
-  },
 };
 
 const INITIAL_CONVERSATIONS: Conversation[] = [

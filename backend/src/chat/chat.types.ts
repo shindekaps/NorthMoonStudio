@@ -1,5 +1,3 @@
-import type { ImageGenerationConfig } from '../image-generation/image-generation.types';
-
 /**
  * Incoming base64 attachment sent from the chat composer.
  */
@@ -60,6 +58,4 @@ export interface StreamChatDto {
   systemPrompt?: string;
   ragEnabled?: boolean;
   attachments?: ChatAttachmentDto[];
-  forceImageGeneration?: boolean;
-  imageConfig?: ImageGenerationConfig;
 }

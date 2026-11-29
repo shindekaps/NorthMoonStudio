@@ -116,7 +116,10 @@ export function App() {
         onToggleRag={toggleRagEnabled}
         models={models}
         selectedModelId={activeConversation.model}
-        onSelectModel={(m) => updateConversationModel(m.id)}
+        onSelectModel={async (m) => {
+          await updateConversationModel(m.id);
+          void loadModels();
+        }}
         isSourcesOpen={isSourcesOpen}
         sourcesCount={activeSources.length}
         onToggleSources={() => setIsSourcesOpen((prev) => !prev)}

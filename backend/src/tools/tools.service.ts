@@ -1,25 +1,24 @@
 import { Injectable } from '@nestjs/common';
 import { DocumentsService } from '../documents/documents.service';
-import { ImageGenerationService } from '../image-generation/image-generation.service';
-import type { ImageGenerationConfig } from '../image-generation/image-generation.types';
+import { PdfGenerationService } from '../pdf-generation/pdf-generation.service';
 import type { OllamaToolDefinition } from '../ollama/ollama.types';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 /**
- * Executes local assistant tools (`calculator`, `document_search`, `write_file`, and `generate_image`)
+ * Executes local assistant tools (`calculator`, `document_search`, `write_file`, and `generate_pdf`)
  * and provides native Ollama tool schemas for autonomous function calling.
  */
 @Injectable()
 export class ToolsService {
   constructor(
     private readonly documentsService: DocumentsService,
-    private readonly imageGenerationService: ImageGenerationService,
+    private readonly pdfGenerationService: PdfGenerationService,
   ) {}
 
   /**
    * Returns JSON tool definitions passed to Ollama `/api/chat` for safe,
-   * read-only/deterministic tools (`calculator`, `document_search`, `generate_image`).
+   * read-only/deterministic tools (`calculator` and `document_search`).
    */
   getToolDefinitions(options?: { includeDocumentSearch?: boolean }): OllamaToolDefinition[] {
     const includeDocSearch = options?.includeDocumentSearch !== false;
@@ -39,28 +38,6 @@ export class ToolsService {
               },
             },
             required: ['expression'],
-          },
-        },
-      },
-      {
-        type: 'function',
-        function: {
-          name: 'generate_image',
-          description:
-            'Generates an image from a detailed visual text description when the user asks to create, draw, paint, or generate an image, picture, or illustration.',
-          parameters: {
-            type: 'object',
-            properties: {
-              prompt: {
-                type: 'string',
-                description: 'Detailed visual prompt describing the image to generate',
-              },
-              negativePrompt: {
-                type: 'string',
-                description: 'Optional elements to exclude from the generated image',
-              },
-            },
-            required: ['prompt'],
           },
         },
       },
@@ -94,8 +71,7 @@ export class ToolsService {
   async execute(
     toolName: string,
     args: any,
-    imageConfig?: ImageGenerationConfig,
-  ): Promise<{ result: string; imageUrl?: string }> {
+  ): Promise<{ result: string; pdfUrl?: string; filename?: string }> {
     switch (toolName) {
       case 'calculator': {
         try {
@@ -133,19 +109,20 @@ export class ToolsService {
         }
       }
 
-      case 'generate_image': {
+      case 'generate_pdf': {
         try {
-          const generated = await this.imageGenerationService.generateImage({
-            ...imageConfig,
-            prompt: String(args.prompt || ''),
-            negativePrompt: args.negativePrompt ? String(args.negativePrompt) : undefined,
+          const pdf = await this.pdfGenerationService.generatePdf({
+            title: args.title ? String(args.title) : 'NorthMoon Studio Document',
+            content: String(args.content || ''),
+            format: args.format === 'html' ? 'html' : 'markdown',
           });
           return {
-            result: `Generated image (${generated.provider}, ${generated.width}x${generated.height}) at ${generated.imageUrl}`,
-            imageUrl: generated.imageUrl,
+            result: `Generated PDF '${pdf.filename}' (${pdf.sizeBytes} bytes) at ${pdf.pdfUrl}`,
+            pdfUrl: pdf.pdfUrl,
+            filename: pdf.filename,
           };
         } catch (err: any) {
-          return { result: `Failed to generate image: ${err.message}` };
+          return { result: `Failed to generate PDF: ${err.message}` };
         }
       }
 

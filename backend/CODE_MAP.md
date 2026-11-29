@@ -1,7 +1,7 @@
 # Backend Code Map (`backend/`)
 
 > **Runtime:** NestJS 12 (Express) on port `3001` (`src/main.ts`), ESM TypeScript, Vitest for tests.  
-> **External Integrations:** Local SQLite (`data/myai.db`), embedded LanceDB (`data/lancedb`), Ollama (`OLLAMA_URL`, default `http://host.docker.internal:11434`), Python AI Server (`PYTHON_AI_URL`, default `http://127.0.0.1:7860` / `http://host.docker.internal:7860` for SD WebUI/Diffusers + PyMuPDF/RapidOCR), sandboxed `notes/` directory.
+> **External Integrations:** Local SQLite (`data/myai.db`), embedded LanceDB (`data/lancedb`), Ollama (`OLLAMA_URL`, default `http://host.docker.internal:11434`), Python OCR Server (`PYTHON_AI_URL`, default `http://127.0.0.1:7860` / `http://host.docker.internal:7860` for PyMuPDF/RapidOCR), sandboxed `notes/` directory.
 
 ---
 
@@ -23,7 +23,7 @@ flowchart TB
     AppModule --> MemoryModule["MemoryModule\n(src/memory/memory.module.ts)"]
     AppModule --> FeedbackModule["FeedbackModule\n(src/feedback/feedback.module.ts)"]
     AppModule --> ToolsModule["ToolsModule\n(src/tools/tools.module.ts)"]
-    AppModule --> ImageGenerationModule["ImageGenerationModule\n(src/image-generation/image-generation.module.ts)"]
+    AppModule --> PdfGenerationModule["PdfGenerationModule\n(src/pdf-generation/pdf-generation.module.ts)"]
 
     subgraph Chat["Chat Domain"]
         ChatController["ChatController\n(/api)"] --> ChatService["ChatService"]
@@ -50,11 +50,6 @@ flowchart TB
     subgraph Tools["Tools Domain"]
         ToolsController["ToolsController\n(/api/tools)"] --> ToolsService["ToolsService"]
         ToolsService --> DocumentsService
-        ToolsService --> ImageGenerationService
-    end
-
-    subgraph ImageGen["Image Generation Domain"]
-        ImageGenController["ImageGenerationController\n(/api/images)"] --> ImageGenerationService["ImageGenerationService"]
     end
 
     ChatModule --> ChatController
@@ -63,27 +58,23 @@ flowchart TB
     ChatService --> DocumentsService
     ChatService --> MemoryService
     ChatService --> ToolsService
-    ChatService --> ImageGenerationService
 
     DocumentsModule --> DocumentsController
     MemoryModule --> MemoryController
     FeedbackModule --> FeedbackController
     ToolsModule --> ToolsController
-    ImageGenerationModule --> ImageGenController
 
     subgraph Storage["Persistence & External Services"]
         SQLite[("SQLite\ndata/myai.db")]
         LanceDB[("LanceDB\ndata/lancedb")]
         OllamaAPI(("Ollama Server\nOLLAMA_URL"))
         NotesFS[("Filesystem\nnotes/")]
-        ImagesFS[("Filesystem\ndata/generated-images/")]
     end
 
     DatabaseService --> SQLite
     VectorStoreService --> LanceDB
     OllamaService --> OllamaAPI
     ToolsService --> NotesFS
-    ImageGenerationService --> ImagesFS
 ```
 
 ---
@@ -136,8 +127,8 @@ sequenceDiagram
 | `DocumentsModule` | `DocumentsController` | `/api/documents` | `GET /`, `GET /stats`, `POST /text`, `POST /upload`, `DELETE /:id`, `POST /search` | `DocumentsService`, `VectorStoreService` |
 | `MemoryModule` | `MemoryController` | `/api/memory` | `GET /`, `POST /`, `PATCH /:id/toggle`, `DELETE /:id` | `MemoryService` |
 | `FeedbackModule` | `FeedbackController` | `/api/feedback` | `GET /`, `POST /`, `PATCH /:id/approve`, `PATCH /:id/sensitive`, `GET /export` | `FeedbackService` |
-| `ToolsModule` | `ToolsController` | `/api/tools` | `POST /execute` (`calculator`, `document_search`, `write_file`, `generate_image`) | `ToolsService` |
-| `ImageGenerationModule` | `ImageGenerationController` | `/api/images` | `GET /providers`, `POST /generate`, `GET /file/:filename` | `ImageGenerationService` |
+| `ToolsModule` | `ToolsController` | `/api/tools` | `POST /execute` (`calculator`, `document_search`, `write_file`) | `ToolsService` |
+| `PdfGenerationModule` | `PdfGenerationController` | `/api/pdf` | `POST /generate`, `GET /file/:filename` | `PdfGenerationService` |
 
 ---
 
@@ -162,5 +153,5 @@ sequenceDiagram
 - Memory: `memory/memory.module.ts`, `memory/memory.controller.ts`, `memory/memory.service.ts`
 - Ollama: `ollama/ollama.module.ts`, `ollama/ollama.service.ts`, `ollama/ollama-models.service.ts`, `ollama/ollama-embeddings.service.ts`, `ollama/ollama-vision.service.ts`, `ollama/ollama-chat.service.ts`, `ollama/ollama.types.ts`
 - Tools: `tools/tools.module.ts`, `tools/tools.controller.ts`, `tools/tools.service.ts`
-- Image Generation: `image-generation/image-generation.module.ts`, `image-generation/image-generation.controller.ts`, `image-generation/image-generation.service.ts`, `image-generation/image-generation.types.ts`, `image-generation/image-generation.service.spec.ts`
+- PDF Generation: `pdf-generation/pdf-generation.module.ts`, `pdf-generation/pdf-generation.controller.ts`, `pdf-generation/pdf-generation.service.ts`, `pdf-generation/design-spec.template.ts`, `pdf-generation/pdf-generation.types.ts`, `pdf-generation/pdf-generation.service.spec.ts`
 - Tests: `src/app.controller.spec.ts`, `test/app.e2e-spec.ts`

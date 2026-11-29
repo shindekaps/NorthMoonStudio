@@ -6,7 +6,6 @@ import type {
   Citation,
   ToolCall,
   ChatAttachment,
-  ImageGenerationSettings,
 } from "../types";
 
 const API_BASE = "/api";
@@ -84,8 +83,6 @@ export const apiService = {
     systemPrompt,
     ragEnabled = true,
     attachments,
-    forceImageGeneration,
-    imageConfig,
     signal,
     onChunk,
     onStatus,
@@ -101,8 +98,6 @@ export const apiService = {
     systemPrompt?: string;
     ragEnabled?: boolean;
     attachments?: ChatAttachment[];
-    forceImageGeneration?: boolean;
-    imageConfig?: ImageGenerationSettings;
     signal?: AbortSignal;
     onChunk: (delta: string) => void;
     onStatus?: (message: string) => void;
@@ -129,8 +124,6 @@ export const apiService = {
           temperature,
           systemPrompt,
           ragEnabled,
-          ...(forceImageGeneration ? { forceImageGeneration: true } : {}),
-          ...(imageConfig ? { imageConfig } : {}),
           ...(payloadAttachments && payloadAttachments.length > 0
             ? { attachments: payloadAttachments }
             : {}),
@@ -311,5 +304,21 @@ export const apiService = {
 
   async toggleFeedbackSensitive(id: string | number): Promise<void> {
     await fetch(`${API_BASE}/feedback/${id}/sensitive`, { method: "PATCH" });
+  },
+
+  // PDF Generation
+  async generatePdf(data: {
+    title?: string;
+    content: string;
+    format?: "markdown" | "html";
+    pageSize?: "A4" | "Letter";
+  }): Promise<{ id: string; filename: string; pdfUrl: string; title: string; sizeBytes: number }> {
+    const res = await fetch(`${API_BASE}/pdf/generate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    });
+    if (!res.ok) throw new Error("Failed to generate PDF");
+    return res.json();
   },
 };

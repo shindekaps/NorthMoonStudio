@@ -6,12 +6,12 @@ import { MemoryModule } from './memory/memory.module';
 import { FeedbackModule } from './feedback/feedback.module';
 import { ToolsModule } from './tools/tools.module';
 import { ChatModule } from './chat/chat.module';
-import { ImageGenerationModule } from './image-generation/image-generation.module';
+import { PdfGenerationModule } from './pdf-generation/pdf-generation.module';
 
 /**
  * Root NestJS application module wiring together global persistence,
  * local Ollama inference, RAG document indexing, memory, feedback, tools, chat,
- * and image generation.
+ * and PDF generation.
  */
 @Module({
   imports: [
@@ -22,7 +22,7 @@ import { ImageGenerationModule } from './image-generation/image-generation.modul
     FeedbackModule,
     ToolsModule,
     ChatModule,
-    ImageGenerationModule,
+    PdfGenerationModule,
   ],
 })
 export class AppModule {}

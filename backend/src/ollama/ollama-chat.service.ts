@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { OllamaModelsService } from './ollama-models.service';
 import { OllamaVisionService } from './ollama-vision.service';
+import type { VisualDesignSpecJson } from '../pdf-generation/design-spec.template';
 import type {
   OllamaChatMessage,
   OllamaToolCall,
@@ -38,6 +39,9 @@ export class OllamaChatService {
     onDone,
     onError,
   }: StreamChatParams) {
+    // Ensure any previously loaded chat model is unloaded from GPU VRAM before loading `model`
+    await this.modelsService.unloadOtherModels(model);
+
     // Check model capabilities once for both vision and native tool-calling support
     const hasImages = messages.some((m) => Array.isArray(m.images) && m.images.length > 0);
     const needsCapCheck = hasImages || (Array.isArray(tools) && tools.length > 0);
@@ -234,21 +238,77 @@ export class OllamaChatService {
   }
 
   /**
-   * Rewrites a conversational user request (or follow-up correction like
-   * "i asked for single big panda this not look realistic") into a clean,
-   * concise visual prompt suitable for Stable Diffusion / SDXL.
+   * Prompts Ollama in structured JSON mode (`format: "json"`) to invent a fresh,
+   * domain-specific visual design specification (custom color palette, brief,
+   * typography, screens, components, interactions, and accessibility rules).
    */
-  async refineImagePrompt(
-    userMessage: string,
+  async generateVisualDesignSpecJson(
+    userPrompt: string,
     model: string,
-    previousPrompt?: string,
-  ): Promise<string> {
-    const fallback = userMessage.trim();
-    if (!fallback) return fallback;
+    conversationContext?: string,
+  ): Promise<VisualDesignSpecJson | null> {
+    const schemaInstruction = `You are a senior product & UI/UX designer. Invent a fresh, original, domain-specific Visual Design Specification as a single valid JSON object (no markdown fences, JSON only).
+Choose an original color palette, typography, principles, screen breakdown, components, and accessibility rules specifically tailored to the user's request—do NOT copy generic defaults.
+If the user asks for changes, improvements, or more color scheme options, you MUST change the primary palette to a distinctly different scheme AND populate "alternativePalettes" with 3–4 distinct color scheme options.
 
-    const instruction = previousPrompt
-      ? `Rewrite the user's follow-up edit into a single concise visual image-generation prompt (under 60 words) that combines the previous scene with the requested correction. Output ONLY the visual prompt, no quotes or explanation.\n\nPrevious prompt: ${previousPrompt}\nUser feedback: ${fallback}`
-      : `Rewrite the user's request into a single concise, vivid visual image-generation prompt (under 60 words) suitable for SDXL. Remove conversational filler (like "please generate", "i asked for", "not look"). If they want realism, include "photorealistic, high detail, natural lighting". Output ONLY the visual prompt, no quotes or explanation.\n\nUser request: ${fallback}`;
+Required JSON schema:
+{
+  "appName": "string",
+  "subtitle": "string",
+  "version": "Version 1.0",
+  "platforms": "string",
+  "brief": {
+    "product": "2-3 sentences",
+    "audience": "Target users and environment",
+    "primaryJob": "Core user goal",
+    "designIdea": "Original visual metaphor and tone",
+    "principles": [{"title": "string", "detail": "string"}],
+    "avoided": "Visual clichés to avoid"
+  },
+  "palette": [
+    {"token": "--color-paper", "lightHex": "#...", "darkHex": "#...", "usedFor": "Page background"},
+    {"token": "--color-surface", "lightHex": "#...", "darkHex": "#...", "usedFor": "Cards and sheets"},
+    {"token": "--color-primary", "lightHex": "#...", "darkHex": "#...", "usedFor": "Primary actions"},
+    {"token": "--color-accent", "lightHex": "#...", "darkHex": "#...", "usedFor": "Highlights and badges"},
+    {"token": "--color-ink", "lightHex": "#...", "darkHex": "#...", "usedFor": "Primary text"},
+    {"token": "--color-muted", "lightHex": "#...", "darkHex": "#...", "usedFor": "Secondary text"},
+    {"token": "--color-border", "lightHex": "#...", "darkHex": "#...", "usedFor": "Dividers and borders"},
+    {"token": "--color-danger", "lightHex": "#...", "darkHex": "#...", "usedFor": "Errors and warnings"}
+  ],
+  "alternativePalettes": [
+    {
+      "name": "Option Name (e.g. Terracotta Harvest)",
+      "mood": "Warm, earthy, high-contrast",
+      "colors": [
+        {"label": "Paper", "hex": "#..."},
+        {"label": "Surface", "hex": "#..."},
+        {"label": "Primary", "hex": "#..."},
+        {"label": "Accent", "hex": "#..."},
+        {"label": "Ink", "hex": "#..."},
+        {"label": "Border", "hex": "#..."}
+      ]
+    }
+  ],
+  "typography": {
+    "interfaceFont": "Font name and weights",
+    "readingFont": "Font name and weights",
+    "monoFont": "Monospace font",
+    "rules": ["Rule 1", "Rule 2"]
+  },
+  "screens": [
+    {"name": "Screen Name", "purpose": "What it does", "keyElements": ["Element 1", "Element 2", "Element 3", "Element 4"]}
+  ],
+  "components": [
+    {"name": "Component", "anatomy": "Sizes, padding, radius", "colors": "Token names", "behavior": "States & feedback"}
+  ],
+  "interactions": [
+    {"moment": "Interaction", "duration": "150 ms", "behavior": "Animation/feedback"}
+  ],
+  "accessibility": ["WCAG AA rule", "Touch target rule", "Screen reader / high-contrast rule"]
+}
+
+${conversationContext ? `Previous conversation context:\n${conversationContext}\n\n` : ''}Latest User Request:
+${userPrompt}`;
 
     try {
       const res = await fetch(`${this.baseUrl}/api/chat`, {
@@ -256,27 +316,28 @@ export class OllamaChatService {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           model,
+          format: 'json',
           stream: false,
           think: false,
           keep_alive: '30m',
-          options: { temperature: 0.3, num_predict: 120 },
-          messages: [{ role: 'user', content: instruction }],
+          options: { temperature: 0.45, num_ctx: 16384, num_predict: 3200 },
+          messages: [{ role: 'user', content: schemaInstruction }],
         }),
-        signal: AbortSignal.timeout(30_000),
+        signal: AbortSignal.timeout(120_000),
       });
       if (!res.ok) {
-        this.logger.warn(`refineImagePrompt HTTP ${res.status}; using raw prompt`);
-        return fallback;
+        this.logger.warn(`generateVisualDesignSpecJson HTTP ${res.status}`);
+        return null;
       }
       const data = await res.json();
-      const refined = (data?.message?.content || '')
-        .replace(/^["'`]+|["'`]+$/g, '')
-        .replace(/[\r\n]+/g, ' ')
-        .trim();
-      return refined.length >= 5 ? refined : fallback;
+      const parsed = JSON.parse((data?.message?.content || '').trim()) as VisualDesignSpecJson;
+      if (!parsed?.appName || !Array.isArray(parsed?.screens)) {
+        return null;
+      }
+      return parsed;
     } catch (err: any) {
-      this.logger.warn(`refineImagePrompt failed (${err.message}); using raw prompt`);
-      return fallback;
+      this.logger.warn(`generateVisualDesignSpecJson failed: ${err.message}`);
+      return null;
     }
   }
 }

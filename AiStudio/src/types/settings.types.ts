@@ -19,22 +19,6 @@ export interface ToastNotification {
 }
 
 /**
- * Supported image generation backend provider (local Python Diffusers server).
- */
-export type ImageProviderType = "python";
-
-/**
- * Configurable image generation provider settings.
- */
-export interface ImageGenerationSettings {
-  provider: ImageProviderType;
-  endpointUrl?: string;
-  model?: string;
-  width?: number;
-  height?: number;
-}
-
-/**
  * Global runtime and model configuration persisted in localStorage.
  */
 export interface AppSettings {
@@ -46,5 +30,4 @@ export interface AppSettings {
   memoryEnabled: boolean;
   ragEnabled?: boolean;
   systemPrompt: string;
-  imageGeneration?: ImageGenerationSettings;
 }
