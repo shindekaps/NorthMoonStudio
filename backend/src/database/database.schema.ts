@@ -47,9 +47,20 @@ export function initializeDatabaseSchema(db: Database.Database): void {
       size TEXT NOT NULL,
       upload_date TEXT NOT NULL,
       status TEXT NOT NULL,
-      pages INTEGER NOT NULL DEFAULT 1
+      pages INTEGER NOT NULL DEFAULT 1,
+      summary TEXT,
+      topics TEXT
     );
   `);
+
+  const docColumns = db.prepare('PRAGMA table_info(documents)').all() as Array<{ name: string }>;
+  const docColNames = new Set(docColumns.map((c) => c.name));
+  if (!docColNames.has('summary')) {
+    db.exec('ALTER TABLE documents ADD COLUMN summary TEXT');
+  }
+  if (!docColNames.has('topics')) {
+    db.exec('ALTER TABLE documents ADD COLUMN topics TEXT');
+  }
 
   // 4. Memory rules (persistent user preferences injected into prompts)
   db.exec(`

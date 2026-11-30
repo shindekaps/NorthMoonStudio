@@ -20,6 +20,29 @@ export interface DocumentDto {
   uploadDate: string;
   status: string;
   pages: number;
+  summary?: string;
+  topics?: string[];
+}
+
+/**
+ * Compact Knowledge Base manifest entry used by the RAG score-gate judge.
+ */
+export interface KbManifestEntry {
+  id: string;
+  name: string;
+  pages: number;
+  summary: string;
+  topics: string[];
+}
+
+/**
+ * Result of probing the Knowledge Base with the score gate.
+ */
+export interface RagProbeResult {
+  decision: 'rag' | 'direct';
+  band: 'high' | 'borderline' | 'low';
+  topDistance?: number;
+  citations: SearchCitation[];
 }
 
 /**

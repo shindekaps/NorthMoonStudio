@@ -1,27 +1,41 @@
 import { Injectable } from '@nestjs/common';
 import { DocumentsService } from '../documents/documents.service';
 import { PdfGenerationService } from '../pdf-generation/pdf-generation.service';
+import { ImageGenerationService } from './image-generation.service';
+import { OllamaService } from '../ollama/ollama.service';
+import { GpuPriority } from '../ollama/gpu-scheduler.service';
+import { MODEL_ROLES } from '../ollama/model-roles.config';
 import type { OllamaToolDefinition } from '../ollama/ollama.types';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 /**
- * Executes local assistant tools (`calculator`, `document_search`, `write_file`, and `generate_pdf`)
- * and provides native Ollama tool schemas for autonomous function calling.
+ * Executes local assistant tools (`calculator`, `document_search`, `write_file`,
+ * `generate_pdf`, and `write_code`) and provides native Ollama tool schemas.
  */
 @Injectable()
 export class ToolsService {
   constructor(
     private readonly documentsService: DocumentsService,
     private readonly pdfGenerationService: PdfGenerationService,
+    private readonly imageGenerationService: ImageGenerationService,
+    private readonly ollamaService: OllamaService,
   ) {}
 
   /**
-   * Returns JSON tool definitions passed to Ollama `/api/chat` for safe,
-   * read-only/deterministic tools (`calculator` and `document_search`).
+   * Returns JSON tool definitions passed to Ollama `/api/chat`.
    */
-  getToolDefinitions(options?: { includeDocumentSearch?: boolean }): OllamaToolDefinition[] {
+  getToolDefinitions(options?: {
+    includeDocumentSearch?: boolean;
+    includePdf?: boolean;
+    includeCoder?: boolean;
+    includeImageGen?: boolean;
+  }): OllamaToolDefinition[] {
     const includeDocSearch = options?.includeDocumentSearch !== false;
+    const includePdf = options?.includePdf !== false;
+    const includeCoder = options?.includeCoder !== false;
+    const includeImageGen = options?.includeImageGen !== false;
+
     const tools: OllamaToolDefinition[] = [
       {
         type: 'function',
@@ -59,6 +73,80 @@ export class ToolsService {
               },
             },
             required: ['query'],
+          },
+        },
+      });
+    }
+
+    if (includePdf) {
+      tools.push({
+        type: 'function',
+        function: {
+          name: 'generate_pdf',
+          description:
+            'Compiles free-form Markdown or standalone HTML/CSS/SVG content into a downloadable PDF file.',
+          parameters: {
+            type: 'object',
+            properties: {
+              title: { type: 'string', description: 'Document title' },
+              format: {
+                type: 'string',
+                description: '"markdown" or "html"',
+              },
+              content: {
+                type: 'string',
+                description: 'Full Markdown or HTML/CSS/SVG content to render into PDF',
+              },
+            },
+            required: ['title', 'content'],
+          },
+        },
+      });
+    }
+
+    if (includeCoder) {
+      tools.push({
+        type: 'function',
+        function: {
+          name: 'write_code',
+          description:
+            'Delegates a large coding, debugging, or HTML/CSS UI generation task to the specialized coding model.',
+          parameters: {
+            type: 'object',
+            properties: {
+              task: {
+                type: 'string',
+                description: 'Detailed coding or HTML/CSS UI specification',
+              },
+              language: {
+                type: 'string',
+                description: 'Primary language or stack (e.g. TypeScript, Python, HTML/CSS)',
+              },
+            },
+            required: ['task'],
+          },
+        },
+      });
+    }
+
+    if (includeImageGen) {
+      tools.push({
+        type: 'function',
+        function: {
+          name: 'generate_image',
+          description:
+            'Generates an image from a detailed visual prompt using FLUX.1 schnell (queued safely on GPU).',
+          parameters: {
+            type: 'object',
+            properties: {
+              prompt: {
+                type: 'string',
+                description: 'Detailed image generation prompt describing subject, style, lighting, and composition',
+              },
+              width: { type: 'number', description: 'Image width in pixels (default 1024)' },
+              height: { type: 'number', description: 'Image height in pixels (default 1024)' },
+            },
+            required: ['prompt'],
           },
         },
       });
@@ -123,6 +211,51 @@ export class ToolsService {
           };
         } catch (err: any) {
           return { result: `Failed to generate PDF: ${err.message}` };
+        }
+      }
+
+      case 'write_code': {
+        try {
+          const lang = args.language ? ` (${args.language})` : '';
+          const code = await this.ollamaService.complete({
+            model: MODEL_ROLES.coder,
+            priority: GpuPriority.TOOL,
+            temperature: 0.2,
+            numPredict: 4096,
+            label: 'write_code',
+            timeoutMs: 180_000,
+            messages: [
+              {
+                role: 'system',
+                content:
+                  'You are an expert software and senior UI engineer. Write clean, complete, production-ready code with no placeholders.',
+              },
+              {
+                role: 'user',
+                content: `Task${lang}:\n${String(args.task || '')}`,
+              },
+            ],
+          });
+          return { result: code };
+        } catch (err: any) {
+          return { result: `Failed to run write_code: ${err.message}` };
+        }
+      }
+
+      case 'generate_image': {
+        try {
+          const img = await this.imageGenerationService.generateImage({
+            prompt: String(args.prompt || ''),
+            width: args.width ? Number(args.width) : undefined,
+            height: args.height ? Number(args.height) : undefined,
+            steps: args.steps ? Number(args.steps) : undefined,
+          });
+          return {
+            result: `Generated image '${img.filename}' (${img.sizeBytes} bytes) at ${img.imageUrl}`,
+            filename: img.filename,
+          };
+        } catch (err: any) {
+          return { result: `Failed to generate image: ${err.message}` };
         }
       }
 

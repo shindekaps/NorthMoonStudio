@@ -1,6 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { Response } from 'express';
 import { OllamaService } from '../ollama/ollama.service';
+import { GpuPriority } from '../ollama/gpu-scheduler.service';
+import { MODEL_ROLES } from '../ollama/model-roles.config';
 import { DocumentsService } from '../documents/documents.service';
 import { MemoryService } from '../memory/memory.service';
 import { ToolsService } from '../tools/tools.service';
@@ -46,7 +48,7 @@ export class ChatService {
   createConversation(
     id?: string,
     title = 'New chat',
-    model = 'qwen2.5-coder:7b',
+    model = MODEL_ROLES.chat,
     category = 'Today',
   ): ConversationDto {
     return this.conversationsService.createConversation(id, title, model, category);
@@ -69,7 +71,7 @@ export class ChatService {
    */
   async streamChat(res: Response, dto: StreamChatDto) {
     const convId = dto.conversationId;
-    const model = dto.model || 'qwen2.5-coder:7b';
+    const model = dto.model || MODEL_ROLES.chat;
     const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
     // Set SSE headers and flush immediately so Vite proxy and Cloudflare/SSH tunnels stream tokens live
@@ -107,110 +109,35 @@ export class ChatService {
     res.write(`data: ${JSON.stringify({ type: 'user_message_saved', messageId: userMsgId })}\n\n`);
 
     const priorHistory = this.conversationsService.getMessageHistory(convId);
-    const hasPreviousDesignSpec = priorHistory.some(
-      (m) => m.role === 'assistant' && /Visual Design Spec/i.test(m.content || ''),
-    );
-    const isDesignFollowUp =
-      hasPreviousDesignSpec &&
-      /\b(color|palette|scheme|option|options|wireframe|screen|layout|font|typography|improve|change|update|different|more|contrast|dark|light)\b/i.test(
-        dto.message,
-      );
-
-    const wantsVisualDesignSpec =
-      /\bvisual\s+design\b/i.test(dto.message) ||
-      /\bdesign\s+spec(ification)?\b/i.test(dto.message) ||
-      isDesignFollowUp;
     const wantsPdfExport =
-      wantsVisualDesignSpec ||
       /^\/pdf\b/i.test(dto.message.trim()) ||
       /\b(as\s+(?:a\s+)?pdf|to\s+(?:a\s+)?pdf|create\s+(?:a\s+)?pdf|generate\s+(?:a\s+)?pdf|export\s+(?:as\s+|to\s+)?pdf|pdf\s+file)\b/i.test(
         dto.message,
       );
-    const referencesKnowledgeBase =
-      /\b(from|based\s+on|using)\s+(the\s+|my\s+)?(document|documents|pdf|file|uploaded|knowledge\s+base)\b/i.test(
-        dto.message,
-      );
-
     const hasAttachments = attachedImages.length > 0 || attachedTextContexts.length > 0;
 
-    // 2b. Dynamic LLM-generated Visual Design Specification JSON -> HTML/SVG PDF pipeline
-    if (wantsVisualDesignSpec && !hasAttachments) {
-      res.write(
-        `data: ${JSON.stringify({ type: 'status', message: 'Designing custom visual spec & compiling PDF...' })}\n\n`,
-      );
-      const startedAt = Date.now();
-      const recentContext =
+    // 3. Query Rewrite + KB Probe with Score Gate (High / Borderline Judge / Low)
+    let citations: Awaited<ReturnType<DocumentsService['search']>> = [];
+    if (dto.ragEnabled !== false && !hasAttachments && this.documentsService.getKbManifest().length > 0) {
+      const searchQuery =
         priorHistory.length > 1
-          ? priorHistory
-              .slice(-5, -1)
-              .map((m) => `${m.role}: ${m.content.slice(0, 800)}`)
-              .join('\n')
-          : undefined;
-      const spec = await this.ollamaService.generateVisualDesignSpecJson(
-        dto.message,
-        model,
-        recentContext,
+          ? await this.rewriteFollowUpQuery(dto.message, priorHistory, model)
+          : dto.message;
+      const probe = await this.documentsService.probeKnowledgeBase(searchQuery, model);
+      this.logger.log(
+        `RAG gate: decision=${probe.decision} band=${probe.band} topDistance=${probe.topDistance?.toFixed(3) ?? 'n/a'}`,
       );
-      if (spec) {
-        try {
-          const generatedPdf = await this.pdfGenerationService.generateDesignSpecPdf(spec);
-          const durationSec = ((Date.now() - startedAt) / 1000).toFixed(2);
-          const pdfToolCard = {
-            id: `tool-${Date.now()}-0`,
-            toolName: 'generate_pdf',
-            status: 'done',
-            duration: `${durationSec} s`,
-            args: { title: `${spec.appName} Visual Design Spec`, filename: generatedPdf.filename },
-            result: `Generated visual design spec PDF (${generatedPdf.sizeBytes} bytes)`,
-          };
-          res.write(`data: ${JSON.stringify({ type: 'tool_call', tool: pdfToolCard })}\n\n`);
-
-          const summary = [
-            `# ${spec.appName} — Visual Design Specification`,
-            '',
-            spec.brief?.product || '',
-            '',
-            `- **Screens designed:** ${(spec.screens || []).map((s) => s.name).join(', ')}`,
-            `- **Color tokens:** ${(spec.palette || []).length} light/dark semantic tokens`,
-            `- **Components specified:** ${(spec.components || []).length}`,
-            '',
-            `📄 **[Download Visual Design Spec PDF (${generatedPdf.filename})](${generatedPdf.pdfUrl})**`,
-          ].join('\n');
-
-          res.write(`data: ${JSON.stringify({ type: 'chunk', delta: summary })}\n\n`);
-
-          const assistantMsgId = `msg-${Date.now() + 1}`;
-          this.conversationsService.saveMessage({
-            id: assistantMsgId,
-            conversationId: convId,
-            role: 'assistant',
-            content: summary,
-            timestamp: nowStr,
-            toolCalls: [pdfToolCard],
-          });
-          this.conversationsService.autoTitleIfNeeded(convId, dto.message);
-          res.write(`data: ${JSON.stringify({ type: 'done', messageId: assistantMsgId })}\n\n`);
-          res.end();
-          return;
-        } catch (err: any) {
-          this.logger.warn(`Visual design spec PDF failed: ${err.message}`);
-        }
+      if (probe.decision === 'rag') {
+        citations = probe.citations;
       }
     }
-
-    // 3. Query LanceDB for relevant document chunks unless RAG is off, files are attached,
-    // or the user is asking to generate a standalone creative/design PDF without referencing KB docs
-    const citations =
-      dto.ragEnabled !== false && !hasAttachments && (!wantsPdfExport || referencesKnowledgeBase)
-        ? await this.documentsService.search(dto.message)
-        : [];
     if (citations.length > 0) {
       res.write(`data: ${JSON.stringify({ type: 'citations', citations })}\n\n`);
     }
 
     // 4. Build the system prompt with active memory rules and retrieved RAG / attachment context
     const activeRules = this.memoryService.getActiveRules();
-    let prompt = dto.systemPrompt || 'You are NorthMoon Studio, a private engineering assistant.';
+    let prompt = dto.systemPrompt || 'You are NorthMoon Studio, a private engineering & design assistant.';
     if (activeRules.length > 0) {
       prompt += `\n\nUser Preferences:\n- ${activeRules.join('\n- ')}`;
     }
@@ -227,7 +154,7 @@ export class ChatService {
     }
 
     if (wantsPdfExport) {
-      prompt += `\n\nFormatting Requirement: Write a clean, well-structured Markdown specification document with clear headings, bullet points, color/typography tables, and wireframe layouts. Do NOT output application source code unless explicitly asked.`;
+      prompt += `\n\nFormatting Requirement: Output a complete, standalone \`<!DOCTYPE html>\` document with your own bespoke \`<style>\` (custom colors, typography, layout, tables, and inline SVGs if helpful) tailored specifically to the user's request—or call \`generate_pdf\` with \`format: "html"\`. Do NOT reuse generic templates or boilerplate styles; design every PDF fresh from scratch.`;
     }
 
     // 5. Load ordered conversation history and attach images to the latest user turn
@@ -285,13 +212,18 @@ export class ChatService {
         res.write(`data: ${JSON.stringify({ type: 'chunk', delta: chunk })}\n\n`);
       },
       onDone: async () => {
-        if (wantsPdfExport && fullAssistantResponse.trim()) {
+        const alreadyGeneratedPdf = executedTools.some((t) => t.toolName === 'generate_pdf');
+        if (wantsPdfExport && !alreadyGeneratedPdf && fullAssistantResponse.trim()) {
           try {
+            const trimmed = fullAssistantResponse.trim();
+            const fencedHtml = /^```html\s*([\s\S]*?)\s*```$/i.exec(trimmed);
+            const unwrapped = fencedHtml ? fencedHtml[1].trim() : trimmed;
+            const isHtml = /^<!doctype\s+html/i.test(unwrapped) || /^<html[\s>]/i.test(unwrapped);
             const pdfStartedAt = Date.now();
             const generatedPdf = await this.pdfGenerationService.generatePdf({
               title: dto.message.split(/\r?\n/)[0].slice(0, 60) || 'NorthMoon Document',
-              content: fullAssistantResponse,
-              format: 'markdown',
+              content: unwrapped,
+              format: isHtml ? 'html' : 'markdown',
             });
             const pdfDurationSec = ((Date.now() - pdfStartedAt) / 1000).toFixed(2);
             const pdfToolCard = {
@@ -334,5 +266,42 @@ export class ChatService {
         res.end();
       },
     });
+  }
+
+  /** Rewrites a follow-up user turn into a standalone query using recent conversation history. */
+  private async rewriteFollowUpQuery(
+    latestMessage: string,
+    history: Array<{ role: string; content: string }>,
+    model: string,
+  ): Promise<string> {
+    const recent = history
+      .slice(-5, -1)
+      .map((m) => `${m.role}: ${m.content.slice(0, 400)}`)
+      .join('\n');
+
+    try {
+      const rewritten = await this.ollamaService.complete({
+        model,
+        priority: GpuPriority.TOOL,
+        temperature: 0,
+        numPredict: 120,
+        label: 'query-rewrite',
+        timeoutMs: 20_000,
+        messages: [
+          {
+            role: 'system',
+            content:
+              'Rewrite the latest user message into a concise standalone search query using the conversation history. Output ONLY the rewritten query with no quotes or explanation.',
+          },
+          {
+            role: 'user',
+            content: `History:\n${recent}\n\nLatest message: ${latestMessage}`,
+          },
+        ],
+      });
+      return rewritten || latestMessage;
+    } catch {
+      return latestMessage;
+    }
   }
 }
