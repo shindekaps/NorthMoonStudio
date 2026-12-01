@@ -249,6 +249,8 @@ export class ToolsService {
             width: args.width ? Number(args.width) : undefined,
             height: args.height ? Number(args.height) : undefined,
             steps: args.steps ? Number(args.steps) : undefined,
+            initImageBase64: args.initImageBase64 ? String(args.initImageBase64) : undefined,
+            denoise: args.denoise ? Number(args.denoise) : undefined,
           });
           return {
             result: `Generated image '${img.filename}' (${img.sizeBytes} bytes) at ${img.imageUrl}`,

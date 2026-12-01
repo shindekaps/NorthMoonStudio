@@ -12,10 +12,8 @@ export interface GeneratedImageResult {
 }
 
 /**
- * Generates images on demand using either:
- * 1. `COMFYUI_URL` (if explicitly set) running `FLUX.1 schnell`, or
- * 2. `PYTHON_AI_URL` (default `http://127.0.0.1:7860`) running `python/server.py` (`/sdapi/v1/txt2img`),
- *    automatically calling `/sdapi/v1/unload` afterwards to free VRAM for Ollama.
+ * Generates and edits images on demand via ComfyUI (`COMFYUI_URL`, default `http://127.0.0.1:8188`)
+ * running `FLUX.1 schnell`.
  *
  * Scheduled through `GpuSchedulerService` so any loaded Ollama LLM (`qwen3:14b`, etc.)
  * is unloaded from GPU VRAM before image generation runs.
@@ -24,7 +22,6 @@ export interface GeneratedImageResult {
 export class ImageGenerationService {
   private readonly logger = new Logger(ImageGenerationService.name);
   private readonly comfyUrl = process.env.COMFYUI_URL || 'http://127.0.0.1:8188';
-  private readonly pythonAiUrl = process.env.PYTHON_AI_URL || 'http://127.0.0.1:7860';
   private readonly outputDir = path.resolve(process.cwd(), 'data', 'generated-images');
 
   constructor(private readonly gpuScheduler: GpuSchedulerService) {}
@@ -43,6 +40,8 @@ export class ImageGenerationService {
     width?: number;
     height?: number;
     steps?: number;
+    initImageBase64?: string;
+    denoise?: number;
   }): Promise<GeneratedImageResult> {
     const cleanPrompt = (params.prompt || '').trim();
     if (!cleanPrompt) {
@@ -52,29 +51,22 @@ export class ImageGenerationService {
     const width = Math.min(Math.max(Number(params.width) || 1024, 512), 1536);
     const height = Math.min(Math.max(Number(params.height) || 1024, 512), 1536);
     const steps = Math.min(Math.max(Number(params.steps) || 4, 1), 30);
+    const denoise = Math.min(Math.max(Number(params.denoise) || 0.45, 0.1), 1.0);
 
     return this.gpuScheduler.runOnGpu(
       MODEL_ROLES.image,
       GpuPriority.TOOL,
       'flux-image-gen',
-      async () => {
-        if (process.env.COMFYUI_URL || (await this.isComfyUiReachable())) {
-          return this.generateViaComfyUi(cleanPrompt, width, height, steps);
-        }
-        return this.generateViaPythonServer(cleanPrompt, width, height, steps);
-      },
+      () =>
+        this.generateViaComfyUi(
+          cleanPrompt,
+          width,
+          height,
+          steps,
+          params.initImageBase64,
+          denoise,
+        ),
     );
-  }
-
-  private async isComfyUiReachable(): Promise<boolean> {
-    try {
-      const res = await fetch(`${this.comfyUrl}/system_stats`, {
-        signal: AbortSignal.timeout(2_000),
-      });
-      return res.ok;
-    } catch {
-      return false;
-    }
   }
 
   /** Resolves a safe local path for a generated image, or `null` if not found. */
@@ -87,64 +79,27 @@ export class ImageGenerationService {
     return fullPath;
   }
 
-  private async generateViaPythonServer(
-    prompt: string,
-    width: number,
-    height: number,
-    steps: number,
-  ): Promise<GeneratedImageResult> {
-    let res: Response;
-    try {
-      res = await fetch(`${this.pythonAiUrl}/sdapi/v1/txt2img`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt, width, height, steps }),
-        signal: AbortSignal.timeout(240_000),
-      });
-    } catch (err: any) {
-      throw new Error(
-        `Python image server is not reachable at ${this.pythonAiUrl} (${err?.message ?? err}). Start python/server.py first.`,
-      );
-    }
-
-    if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(`Python /sdapi/v1/txt2img failed (${res.status}): ${errText}`);
-    }
-
-    const data = (await res.json()) as { images?: string[] };
-    const b64 = data?.images?.[0];
-    if (!b64) {
-      throw new Error('Python image server returned no image data.');
-    }
-
-    const buf = Buffer.from(b64, 'base64');
-    this.ensureOutputDir();
-    const safeFilename = `img-${Date.now()}.png`;
-    fs.writeFileSync(path.join(this.outputDir, safeFilename), buf);
-
-    // Free diffusion VRAM immediately so Ollama chat/coder models can reload cleanly
-    await fetch(`${this.pythonAiUrl}/sdapi/v1/unload`, {
-      method: 'POST',
-      signal: AbortSignal.timeout(10_000),
-    }).catch(() => {});
-
-    this.logger.log(`Generated image '${safeFilename}' (${buf.length} bytes) via Python server`);
-    return {
-      filename: safeFilename,
-      imageUrl: `/api/tools/image/${safeFilename}`,
-      sizeBytes: buf.length,
-      prompt,
-    };
-  }
-
   private async generateViaComfyUi(
     prompt: string,
     width: number,
     height: number,
     steps: number,
+    initImageBase64?: string,
+    denoise = 0.45,
   ): Promise<GeneratedImageResult> {
-    const workflow = this.buildFluxSchnellWorkflow(prompt, width, height, steps);
+    let uploadedImageName: string | undefined;
+    if (initImageBase64) {
+      uploadedImageName = await this.uploadImageToComfyUi(initImageBase64);
+    }
+
+    const workflow = this.buildFluxSchnellWorkflow(
+      prompt,
+      width,
+      height,
+      steps,
+      uploadedImageName,
+      denoise,
+    );
 
     let queueRes: Response;
     try {
@@ -222,19 +177,43 @@ export class ImageGenerationService {
     throw new Error(`Timed out waiting for ComfyUI job ${promptId}`);
   }
 
+  private async uploadImageToComfyUi(base64Image: string): Promise<string> {
+    const cleanB64 = base64Image.includes(',') ? base64Image.split(',', 2)[1] : base64Image;
+    const buf = Buffer.from(cleanB64, 'base64');
+    const form = new FormData();
+    form.append('image', new Blob([buf], { type: 'image/png' }), `input-${Date.now()}.png`);
+    form.append('overwrite', 'true');
+
+    const res = await fetch(`${this.comfyUrl}/upload/image`, {
+      method: 'POST',
+      body: form,
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`ComfyUI /upload/image failed (${res.status}): ${errText}`);
+    }
+    const data = (await res.json()) as { name?: string };
+    if (!data?.name) {
+      throw new Error('ComfyUI /upload/image did not return a filename.');
+    }
+    return data.name;
+  }
+
   private buildFluxSchnellWorkflow(
     prompt: string,
     width: number,
     height: number,
     steps: number,
+    initImageName?: string,
+    denoise = 0.45,
   ): Record<string, any> {
     const ckpt = process.env.FLUX_CHECKPOINT || 'flux1-schnell-fp8.safetensors';
     const seed = Math.floor(Math.random() * 2_147_483_647);
-    return {
+    const workflow: Record<string, any> = {
       '1': { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: ckpt } },
       '2': { class_type: 'CLIPTextEncode', inputs: { text: prompt, clip: ['1', 1] } },
       '3': { class_type: 'CLIPTextEncode', inputs: { text: '', clip: ['1', 1] } },
-      '4': { class_type: 'EmptyLatentImage', inputs: { width, height, batch_size: 1 } },
       '5': {
         class_type: 'KSampler',
         inputs: {
@@ -243,15 +222,28 @@ export class ImageGenerationService {
           cfg: 1.0,
           sampler_name: 'euler',
           scheduler: 'simple',
-          denoise: 1.0,
+          denoise: initImageName ? denoise : 1.0,
           model: ['1', 0],
           positive: ['2', 0],
           negative: ['3', 0],
-          latent_image: ['4', 0],
+          latent_image: initImageName ? ['9', 0] : ['4', 0],
         },
       },
       '6': { class_type: 'VAEDecode', inputs: { samples: ['5', 0], vae: ['1', 2] } },
       '7': { class_type: 'SaveImage', inputs: { filename_prefix: 'northmoon_flux', images: ['6', 0] } },
     };
+
+    if (initImageName) {
+      workflow['8'] = { class_type: 'LoadImage', inputs: { image: initImageName } };
+      workflow['10'] = {
+        class_type: 'ImageScaleToTotalPixels',
+        inputs: { image: ['8', 0], upscale_method: 'lanczos', megapixels: 1.0, resolution_steps: 1 },
+      };
+      workflow['9'] = { class_type: 'VAEEncode', inputs: { pixels: ['10', 0], vae: ['1', 2] } };
+    } else {
+      workflow['4'] = { class_type: 'EmptyLatentImage', inputs: { width, height, batch_size: 1 } };
+    }
+
+    return workflow;
   }
 }

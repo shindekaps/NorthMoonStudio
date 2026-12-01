@@ -87,7 +87,12 @@ export class ChatService {
     if (dto.attachments && dto.attachments.length > 0) {
       this.logger.log(`Extracting ${dto.attachments.length} attachment(s) for ${convId}...`);
       res.write(
-        `data: ${JSON.stringify({ type: 'status', message: 'Extracting text from attached files...' })}\n\n`,
+        `data: ${JSON.stringify({
+          type: 'status',
+          message: dto.imageGeneration
+            ? 'Preparing attached image...'
+            : 'Extracting text from attached files...',
+        })}\n\n`,
       );
     }
     const {
@@ -190,24 +195,36 @@ export class ChatService {
     let fullAssistantResponse = '';
     const executedTools: any[] = [];
 
-    // 5b. Direct FLUX.1 schnell image generation path when intent === 'image'
+    // 5b. Direct FLUX.1 schnell image generation / img2img path when intent === 'image'
     if (wantsImageGen) {
-      let imagePrompt = dto.message;
-      if (attachedImages.length > 0) {
-        res.write(
-          `data: ${JSON.stringify({ type: 'status', message: 'Analyzing attached image (qwen2.5vl)...' })}\n\n`,
-        );
-        const desc = await this.ollamaService.extractTextFromImage(attachedImages[0]);
-        if (desc) {
-          imagePrompt = `${dto.message}. Base subject and composition from reference image: ${desc.slice(0, 600)}`;
-        }
+      let initImageBase64 = attachedImages.length > 0 ? attachedImages[0] : undefined;
+      if (!initImageBase64 && priorHistory.length > 1) {
+        const conv = this.conversationsService.getConversation(convId);
+        const lastWithImg = [...(conv?.messages || [])]
+          .reverse()
+          .find((m) => m.role === 'user' && m.attachments?.some((a) => a.previewUrl?.startsWith('data:image/')));
+        initImageBase64 = lastWithImg?.attachments?.find((a) =>
+          a.previewUrl?.startsWith('data:image/'),
+        )?.previewUrl;
       }
+      const lowerMsg = dto.message.toLowerCase();
+      const denoise =
+        initImageBase64 && /\b(face|match|closer|preserve|keep|same|less)\b/.test(lowerMsg)
+          ? 0.35
+          : undefined;
       res.write(
-        `data: ${JSON.stringify({ type: 'status', message: 'Creating image (FLUX.1 schnell)...' })}\n\n`,
+        `data: ${JSON.stringify({
+          type: 'status',
+          message: initImageBase64
+            ? 'Editing image (FLUX.1 schnell img2img)...'
+            : 'Creating image (FLUX.1 schnell)...',
+        })}\n\n`,
       );
       const startedAt = Date.now();
       const toolRes = await this.toolsService.execute('generate_image', {
-        prompt: imagePrompt,
+        prompt: dto.message,
+        ...(initImageBase64 ? { initImageBase64 } : {}),
+        ...(denoise ? { denoise } : {}),
       });
       const durationSec = ((Date.now() - startedAt) / 1000).toFixed(2);
       const imageToolCard = {
