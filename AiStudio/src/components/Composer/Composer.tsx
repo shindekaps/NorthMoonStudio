@@ -7,6 +7,7 @@ import {
   FileText,
   Image as ImageIcon,
   FileCode,
+  Sparkles,
 } from "lucide-react";
 import type { ChatAttachment } from "../../types";
 import "./Composer.css";
@@ -14,7 +15,11 @@ import "./Composer.css";
 export interface ComposerProps {
   isStreaming?: boolean;
   placeholder?: string;
-  onSend?: (text: string, attachments?: ChatAttachment[]) => void;
+  onSend?: (
+    text: string,
+    attachments?: ChatAttachment[],
+    options?: { imageGeneration?: boolean },
+  ) => void;
   onStop?: () => void;
   disabled?: boolean;
 }
@@ -58,6 +63,7 @@ export const Composer: React.FC<ComposerProps> = ({
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [isAttachMenuOpen, setIsAttachMenuOpen] = useState(false);
+  const [imageMode, setImageMode] = useState(false);
   const [fileAccept, setFileAccept] = useState(ALL_ACCEPTED_FILES);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -125,7 +131,9 @@ export const Composer: React.FC<ComposerProps> = ({
     if (!hasText && !hasAtts) return;
 
     const textToSend = hasText ? value : "Please analyze the attached file(s).";
-    onSend?.(textToSend, hasAtts ? attachments : undefined);
+    onSend?.(textToSend, hasAtts ? attachments : undefined, {
+      imageGeneration: imageMode,
+    });
     setValue("");
     setAttachments([]);
   };
@@ -271,6 +279,17 @@ export const Composer: React.FC<ComposerProps> = ({
             </button>
           </div>
 
+          <button
+            type="button"
+            className={`composer-btn-attach ${imageMode ? "active" : ""}`}
+            onClick={() => setImageMode((prev) => !prev)}
+            aria-pressed={imageMode}
+            aria-label="Toggle image generation mode"
+            title={imageMode ? "Image generation ON (FLUX.1 schnell)" : "Enable image generation mode"}
+          >
+            <Sparkles size={17} />
+          </button>
+
           <textarea
             ref={textareaRef}
             className="composer-textarea"
@@ -278,7 +297,11 @@ export const Composer: React.FC<ComposerProps> = ({
             onChange={(e) => setValue(e.target.value)}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
-            placeholder={placeholder}
+            placeholder={
+              imageMode
+                ? "Describe the image to generate with FLUX.1 schnell..."
+                : placeholder
+            }
             rows={1}
             disabled={disabled}
           />

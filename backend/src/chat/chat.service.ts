@@ -111,12 +111,14 @@ export class ChatService {
     const priorHistory = this.conversationsService.getMessageHistory(convId);
     const hasAttachments = attachedImages.length > 0 || attachedTextContexts.length > 0;
 
-    // 2b. Small LLM intent router (uses CPU-offloaded qwen3:4b if available, else active model)
-    const intent = await this.classifyIntent(dto.message, priorHistory, model);
+    // 2b. Small LLM intent router (skipped when frontend explicitly enables imageGeneration)
+    const intent = dto.imageGeneration
+      ? 'image'
+      : await this.classifyIntent(dto.message, priorHistory, model);
     const wantsPdfExport = intent === 'pdf';
     const wantsImageGen = intent === 'image';
     const wantsCodeTool = intent === 'code';
-    this.logger.log(`Intent router: '${intent}' for ${convId}`);
+    this.logger.log(`Intent router: '${intent}'${dto.imageGeneration ? ' (forced)' : ''} for ${convId}`);
 
     // 3. Query Rewrite (only for short/pronoun follow-ups) + KB Probe (<100ms)
     let citations: Awaited<ReturnType<DocumentsService['search']>> = [];
@@ -187,6 +189,57 @@ export class ChatService {
 
     let fullAssistantResponse = '';
     const executedTools: any[] = [];
+
+    // 5b. Direct FLUX.1 schnell image generation path when intent === 'image'
+    if (wantsImageGen) {
+      let imagePrompt = dto.message;
+      if (attachedImages.length > 0) {
+        res.write(
+          `data: ${JSON.stringify({ type: 'status', message: 'Analyzing attached image (qwen2.5vl)...' })}\n\n`,
+        );
+        const desc = await this.ollamaService.extractTextFromImage(attachedImages[0]);
+        if (desc) {
+          imagePrompt = `${dto.message}. Base subject and composition from reference image: ${desc.slice(0, 600)}`;
+        }
+      }
+      res.write(
+        `data: ${JSON.stringify({ type: 'status', message: 'Creating image (FLUX.1 schnell)...' })}\n\n`,
+      );
+      const startedAt = Date.now();
+      const toolRes = await this.toolsService.execute('generate_image', {
+        prompt: imagePrompt,
+      });
+      const durationSec = ((Date.now() - startedAt) / 1000).toFixed(2);
+      const imageToolCard = {
+        id: `tool-${Date.now()}-0`,
+        toolName: 'generate_image',
+        status: toolRes.imageUrl ? 'done' : 'failed',
+        duration: `${durationSec} s`,
+        args: { prompt: dto.message },
+        result: toolRes.result,
+        ...(toolRes.imageUrl ? { imageUrl: toolRes.imageUrl, filename: toolRes.filename } : {}),
+      };
+      res.write(`data: ${JSON.stringify({ type: 'tool_call', tool: imageToolCard })}\n\n`);
+
+      const replyContent = toolRes.imageUrl
+        ? `![Generated Image](${toolRes.imageUrl})\n\n🖼️ **[Download Image (${toolRes.filename})](${toolRes.imageUrl})**`
+        : toolRes.result;
+      res.write(`data: ${JSON.stringify({ type: 'chunk', delta: replyContent })}\n\n`);
+
+      const assistantMsgId = `msg-${Date.now() + 1}`;
+      this.conversationsService.saveMessage({
+        id: assistantMsgId,
+        conversationId: convId,
+        role: 'assistant',
+        content: replyContent,
+        timestamp: nowStr,
+        toolCalls: [imageToolCard],
+      });
+      this.conversationsService.autoTitleIfNeeded(convId, dto.message);
+      res.write(`data: ${JSON.stringify({ type: 'done', messageId: assistantMsgId })}\n\n`);
+      res.end();
+      return;
+    }
 
     // 6. Stream Ollama completion.
     // For HTML/CSS PDF documents, prefer `MODEL_ROLES.coder` (qwen2.5-coder:14b) if installed
@@ -265,14 +318,14 @@ export class ChatService {
       },
       onDone: async () => {
         const pdfTool = executedTools.find((t) => t.toolName === 'generate_pdf' && t.pdfUrl);
-        if (pdfTool && !fullAssistantResponse.includes(pdfTool.pdfUrl)) {
+        if (pdfTool && !fullAssistantResponse.includes(`](${pdfTool.pdfUrl})`)) {
           const downloadNotice = `\n\n---\n📄 **[Download PDF (${pdfTool.filename})](${pdfTool.pdfUrl})**`;
           fullAssistantResponse += downloadNotice;
           res.write(`data: ${JSON.stringify({ type: 'chunk', delta: downloadNotice })}\n\n`);
         }
 
         const imageTool = executedTools.find((t) => t.toolName === 'generate_image' && t.imageUrl);
-        if (imageTool && !fullAssistantResponse.includes(imageTool.imageUrl)) {
+        if (imageTool && !fullAssistantResponse.includes(`![`)) {
           const imageNotice = `\n\n![Generated Image](${imageTool.imageUrl})\n\n🖼️ **[Download Image (${imageTool.filename})](${imageTool.imageUrl})**`;
           fullAssistantResponse += imageNotice;
           res.write(`data: ${JSON.stringify({ type: 'chunk', delta: imageNotice })}\n\n`);
@@ -385,7 +438,7 @@ export class ChatService {
             content: `Classify the user's request into one output route:
 - "chat": general conversation, Q&A, text explanation, OR when the user asks to write/generate/improve a PROMPT (even if the prompt is about creating a PDF, image, or code!)
 - "pdf": user wants YOU to generate a downloadable PDF document/report/spec right now (including follow-ups like "do the same for visual design" after a PDF)
-- "image": user wants YOU to generate or draw a picture/illustration/photo/logo right now
+- "image": user wants YOU to generate or draw a picture/illustration/photo/logo right now, OR pastes a standalone image-generation prompt (e.g. "High-resolution, photorealistic image — ...")
 - "code": user wants application source code, scripts, debugging, or SQL
 Reply ONLY with compact single-line JSON: {"route":"pdf"} or {"route":"image"} or {"route":"code"} or {"route":"chat"}.`,
           },

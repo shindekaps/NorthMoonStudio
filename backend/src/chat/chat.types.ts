@@ -57,5 +57,6 @@ export interface StreamChatDto {
   temperature?: number;
   systemPrompt?: string;
   ragEnabled?: boolean;
+  imageGeneration?: boolean;
   attachments?: ChatAttachmentDto[];
 }

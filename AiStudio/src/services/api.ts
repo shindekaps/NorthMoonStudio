@@ -82,6 +82,7 @@ export const apiService = {
     temperature,
     systemPrompt,
     ragEnabled = true,
+    imageGeneration = false,
     attachments,
     signal,
     onChunk,
@@ -97,6 +98,7 @@ export const apiService = {
     temperature?: number;
     systemPrompt?: string;
     ragEnabled?: boolean;
+    imageGeneration?: boolean;
     attachments?: ChatAttachment[];
     signal?: AbortSignal;
     onChunk: (delta: string) => void;
@@ -124,6 +126,7 @@ export const apiService = {
           temperature,
           systemPrompt,
           ragEnabled,
+          ...(imageGeneration ? { imageGeneration: true } : {}),
           ...(payloadAttachments && payloadAttachments.length > 0
             ? { attachments: payloadAttachments }
             : {}),

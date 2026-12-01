@@ -1,0 +1,18 @@
+{
+  "name": "northmoon-ai-studio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Root scripts to run Backend (NestJS :3001), Frontend (Vite :5173), and ComfyUI (FLUX :8188)",
+  "scripts": {
+    "dev:backend": "npm --prefix backend run start:dev",
+    "dev:frontend": "npm --prefix AiStudio run dev",
+    "dev:comfyui": "cmd /c \"cd /d D:\\ComfyUI && \"e:\\project\\AI studio\\python\\.venv\\Scripts\\python.exe\" main.py --listen 127.0.0.1 --port 8188\"",
+    "dev:app": "node -e \"const { spawn } = require('node:child_process'); const procs = ['dev:backend', 'dev:frontend'].map(s => spawn('npm', ['run', s], { stdio: 'inherit', shell: true })); process.on('SIGINT', () => procs.forEach(p => p.kill()));\"",
+    "dev": "node -e \"const { spawn } = require('node:child_process'); const procs = ['dev:backend', 'dev:frontend', 'dev:comfyui'].map(s => spawn('npm', ['run', s], { stdio: 'inherit', shell: true })); process.on('SIGINT', () => procs.forEach(p => p.kill()));\"",
+    "build:backend": "npm --prefix backend run build",
+    "build:frontend": "npm --prefix AiStudio run build",
+    "build": "npm run build:backend && npm run build:frontend",
+    "test": "npm --prefix backend test",
+    "install:all": "npm --prefix backend install && npm --prefix AiStudio install"
+  }
+}
