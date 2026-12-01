@@ -159,7 +159,7 @@ export class ToolsService {
   async execute(
     toolName: string,
     args: any,
-  ): Promise<{ result: string; pdfUrl?: string; filename?: string }> {
+  ): Promise<{ result: string; pdfUrl?: string; imageUrl?: string; filename?: string }> {
     switch (toolName) {
       case 'calculator': {
         try {
@@ -252,6 +252,7 @@ export class ToolsService {
           });
           return {
             result: `Generated image '${img.filename}' (${img.sizeBytes} bytes) at ${img.imageUrl}`,
+            imageUrl: img.imageUrl,
             filename: img.filename,
           };
         } catch (err: any) {

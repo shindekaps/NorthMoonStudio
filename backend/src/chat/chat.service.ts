@@ -109,12 +109,14 @@ export class ChatService {
     res.write(`data: ${JSON.stringify({ type: 'user_message_saved', messageId: userMsgId })}\n\n`);
 
     const priorHistory = this.conversationsService.getMessageHistory(convId);
-    const wantsPdfExport =
-      /^\/pdf\b/i.test(dto.message.trim()) ||
-      /\b(as\s+(?:a\s+)?pdf|to\s+(?:a\s+)?pdf|create\s+(?:a\s+)?pdf|generate\s+(?:a\s+)?pdf|export\s+(?:as\s+|to\s+)?pdf|pdf\s+file)\b/i.test(
-        dto.message,
-      );
     const hasAttachments = attachedImages.length > 0 || attachedTextContexts.length > 0;
+
+    // 2b. Small LLM intent router (uses CPU-offloaded qwen3:4b if available, else active model)
+    const intent = await this.classifyIntent(dto.message, priorHistory, model);
+    const wantsPdfExport = intent === 'pdf';
+    const wantsImageGen = intent === 'image';
+    const wantsCodeTool = intent === 'code';
+    this.logger.log(`Intent router: '${intent}' for ${convId}`);
 
     // 3. Query Rewrite + KB Probe with Score Gate (High / Borderline Judge / Low)
     let citations: Awaited<ReturnType<DocumentsService['search']>> = [];
@@ -145,6 +147,8 @@ export class ChatService {
       prompt += `\n\nReference Context (answer strictly using ONLY the facts and numbers below without mentioning file names; if something is missing, say so instead of guessing):\n${citations
         .map((c) => `- ${c.excerpt}`)
         .join('\n')}`;
+    } else if (!hasAttachments) {
+      prompt += `\n\nNote: No knowledge-base documents are required for this turn. Answer freely and creatively using your own expertise.`;
     }
     if (attachedImages.length > 0) {
       prompt += `\n\nThe user has attached ${attachedImages.length} image(s) to this message. Inspect the attached image(s) directly to answer the user's request.`;
@@ -154,34 +158,66 @@ export class ChatService {
     }
 
     if (wantsPdfExport) {
-      prompt += `\n\nFormatting Requirement: Output a complete, standalone \`<!DOCTYPE html>\` document with your own bespoke \`<style>\` (custom colors, typography, layout, tables, and inline SVGs if helpful) tailored specifically to the user's request—or call \`generate_pdf\` with \`format: "html"\`. Do NOT reuse generic templates or boilerplate styles; design every PDF fresh from scratch.`;
+      prompt += `\n\nCRITICAL PDF COMPILER RULE: A backend Chromium PDF compiler is attached to your output stream. NEVER say "I cannot create a PDF" or "beyond the scope". NEVER use \`<img>\` tags or external image/font/CSS URLs (they render as broken icons in offline PDFs). Build EVERY system diagram, flowchart, color palette swatch (with exact hex codes), typography scale, and UI screen wireframe using pure self-contained HTML + CSS (\`<div>\`, flexbox/grid, borders, cards, buttons, and sample text). Write at a Principal Engineer / Senior Product Designer level with concrete technical depth. Layout for A4 portrait print width (max-width: 100%, box-sizing: border-box, 1-2 columns max, no horizontal overflow), using \`break-inside: avoid\` on cards/tables/wireframes and \`break-after: avoid\` on headings.`;
+    } else if (/\b(visual\s+design|ui|ux|screen|screens|wireframe|mockup|color|palette)\b/i.test(dto.message)) {
+      prompt += `\n\nDesign Quality Requirement: Provide a complete, concrete visual design directly in your response—never output empty screen boxes, stubs, or "..." placeholders. Include exact hex color tokens, typography, spacing/border-radius, and fully populated screen layouts/components with real sample content.`;
     }
 
     // 5. Load ordered conversation history and attach images to the latest user turn
     const historyRows = this.conversationsService.getMessageHistory(convId);
-    const messages = historyRows.map((r, idx) =>
-      idx === historyRows.length - 1 && attachedImages.length > 0
-        ? { role: r.role, content: r.content, images: attachedImages }
-        : { role: r.role, content: r.content },
-    );
+    const messages = historyRows.map((r, idx) => {
+      const isLast = idx === historyRows.length - 1;
+      let content = r.content;
+      if (isLast && wantsPdfExport) {
+        const sanitized = content
+          .replace(/^\/pdf\b/i, '')
+          .replace(/\b(in|as|to)\s+(?:a\s+)?pdf(\s+format|\s+file)?\b/gi, 'as a standalone HTML document')
+          .replace(/\b(create|generate|export|make)\s+(?:a\s+)?pdf(\s+file|\s+document)?\b/gi, '$1 a standalone HTML document')
+          .replace(/\bpdf\b/gi, 'HTML document')
+          .trim();
+        content = `${sanitized}\n\nStart your response directly with <!DOCTYPE html> and end with </html>. Output ONLY valid, complete standalone HTML + <style> (custom colors, typography, layout, tables, and inline SVGs). Do NOT include markdown code fences, prose, or instructions like "copy this into an .html file" or "convert to PDF".`;
+      }
+      return isLast && attachedImages.length > 0
+        ? { role: r.role, content, images: attachedImages }
+        : { role: r.role, content };
+    });
 
     let fullAssistantResponse = '';
     const executedTools: any[] = [];
 
     // 6. Stream Ollama completion.
-    // Skip passing tool schemas when RAG citations or attached file contexts are already
-    // injected into the prompt so local models answer directly without emitting raw tool JSON.
-    const useTools = citations.length === 0 && !hasAttachments;
-    this.logger.log(`Streaming chat completion with model=${model} for ${convId} (tools=${useTools})...`);
-    res.write(`data: ${JSON.stringify({ type: 'status', message: 'Thinking...' })}\n\n`);
+    // For HTML/CSS PDF documents, prefer `MODEL_ROLES.coder` (qwen2.5-coder:14b) if installed
+    // because it produces cleaner HTML/CSS layouts, swatches, and print-safe diagrams.
+    let activeModel = model;
+    if (wantsPdfExport && model !== MODEL_ROLES.coder) {
+      const { models } = await this.ollamaService.listModels();
+      if (models.some((m) => m.id === MODEL_ROLES.coder)) {
+        activeModel = MODEL_ROLES.coder;
+      }
+    }
+
+    // Skip passing tool schemas when RAG citations, attached file contexts, or explicit
+    // PDF export are active so the model outputs the full document directly without
+    // emitting a short "I created the PDF" placeholder.
+    const useTools = citations.length === 0 && !hasAttachments && !wantsPdfExport;
+    this.logger.log(`Streaming chat completion with model=${activeModel} for ${convId} (tools=${useTools})...`);
+    res.write(
+      `data: ${JSON.stringify({
+        type: 'status',
+        message: wantsPdfExport ? 'Designing & compiling PDF...' : 'Thinking...',
+      })}\n\n`,
+    );
     await this.ollamaService.streamChat({
-      model,
+      model: activeModel,
       messages,
       systemPrompt: prompt,
       temperature: dto.temperature ?? 0.7,
       tools: useTools
         ? this.toolsService.getToolDefinitions({
             includeDocumentSearch: false,
+            includePdf: false,
+            includeCoder: wantsCodeTool,
+            includeImageGen: wantsImageGen,
           })
         : undefined,
       onToolCalls: async (toolCalls) => {
@@ -189,6 +225,15 @@ export class ChatService {
         for (const tc of toolCalls) {
           const startedAt = Date.now();
           const toolName = tc.function?.name || 'unknown';
+          const statusLabel =
+            toolName === 'generate_image'
+              ? 'Creating image (FLUX.1 schnell)...'
+              : toolName === 'write_code'
+                ? 'Writing code (qwen2.5-coder:14b)...'
+                : toolName === 'generate_pdf'
+                  ? 'Compiling PDF...'
+                  : `Running ${toolName}...`;
+          res.write(`data: ${JSON.stringify({ type: 'status', message: statusLabel })}\n\n`);
           const args = tc.function?.arguments || {};
           const toolRes = await this.toolsService.execute(toolName, args);
           const durationSec = ((Date.now() - startedAt) / 1000).toFixed(2);
@@ -200,6 +245,8 @@ export class ChatService {
             duration: `${durationSec} s`,
             args,
             result: toolRes.result,
+            ...(toolRes.pdfUrl ? { pdfUrl: toolRes.pdfUrl, filename: toolRes.filename } : {}),
+            ...(toolRes.imageUrl ? { imageUrl: toolRes.imageUrl, filename: toolRes.filename } : {}),
           };
           executedTools.push(toolCard);
           res.write(`data: ${JSON.stringify({ type: 'tool_call', tool: toolCard })}\n\n`);
@@ -209,20 +256,50 @@ export class ChatService {
       },
       onChunk: (chunk: string) => {
         fullAssistantResponse += chunk;
-        res.write(`data: ${JSON.stringify({ type: 'chunk', delta: chunk })}\n\n`);
+        if (!wantsPdfExport) {
+          res.write(`data: ${JSON.stringify({ type: 'chunk', delta: chunk })}\n\n`);
+        }
       },
       onDone: async () => {
-        const alreadyGeneratedPdf = executedTools.some((t) => t.toolName === 'generate_pdf');
+        const pdfTool = executedTools.find((t) => t.toolName === 'generate_pdf' && t.pdfUrl);
+        if (pdfTool && !fullAssistantResponse.includes(pdfTool.pdfUrl)) {
+          const downloadNotice = `\n\n---\n📄 **[Download PDF (${pdfTool.filename})](${pdfTool.pdfUrl})**`;
+          fullAssistantResponse += downloadNotice;
+          res.write(`data: ${JSON.stringify({ type: 'chunk', delta: downloadNotice })}\n\n`);
+        }
+
+        const imageTool = executedTools.find((t) => t.toolName === 'generate_image' && t.imageUrl);
+        if (imageTool && !fullAssistantResponse.includes(imageTool.imageUrl)) {
+          const imageNotice = `\n\n![Generated Image](${imageTool.imageUrl})\n\n🖼️ **[Download Image (${imageTool.filename})](${imageTool.imageUrl})**`;
+          fullAssistantResponse += imageNotice;
+          res.write(`data: ${JSON.stringify({ type: 'chunk', delta: imageNotice })}\n\n`);
+        }
+
+        const alreadyGeneratedPdf = Boolean(pdfTool);
         if (wantsPdfExport && !alreadyGeneratedPdf && fullAssistantResponse.trim()) {
           try {
             const trimmed = fullAssistantResponse.trim();
             const fencedHtml = /^```html\s*([\s\S]*?)\s*```$/i.exec(trimmed);
             const unwrapped = fencedHtml ? fencedHtml[1].trim() : trimmed;
-            const isHtml = /^<!doctype\s+html/i.test(unwrapped) || /^<html[\s>]/i.test(unwrapped);
+            const embeddedHtml = /(<!doctype\s+html[\s\S]*<\/html>|<html[\s>][\s\S]*<\/html>)/i.exec(
+              unwrapped,
+            );
+            const htmlPayload = embeddedHtml ? embeddedHtml[1] : unwrapped;
+            const isHtml =
+              Boolean(embeddedHtml) ||
+              /^<!doctype\s+html/i.test(unwrapped) ||
+              /^<html[\s>]/i.test(unwrapped);
+
+            const titleMatch = /<title[^>]*>([^<]+)<\/title>/i.exec(htmlPayload);
+            const docTitle =
+              titleMatch?.[1]?.trim() ||
+              dto.message.split(/\r?\n/)[0].slice(0, 60) ||
+              'NorthMoon Document';
+
             const pdfStartedAt = Date.now();
             const generatedPdf = await this.pdfGenerationService.generatePdf({
-              title: dto.message.split(/\r?\n/)[0].slice(0, 60) || 'NorthMoon Document',
-              content: unwrapped,
+              title: docTitle,
+              content: htmlPayload,
               format: isHtml ? 'html' : 'markdown',
             });
             const pdfDurationSec = ((Date.now() - pdfStartedAt) / 1000).toFixed(2);
@@ -237,11 +314,18 @@ export class ChatService {
             executedTools.push(pdfToolCard);
             res.write(`data: ${JSON.stringify({ type: 'tool_call', tool: pdfToolCard })}\n\n`);
 
-            const downloadNotice = `\n\n---\n📄 **[Download PDF (${generatedPdf.filename})](${generatedPdf.pdfUrl})**`;
-            fullAssistantResponse += downloadNotice;
-            res.write(`data: ${JSON.stringify({ type: 'chunk', delta: downloadNotice })}\n\n`);
+            const cleanSummary = [
+              `### ${docTitle}`,
+              '',
+              `Generated a custom ${isHtml ? 'HTML/CSS' : 'Markdown'} PDF document (${(generatedPdf.sizeBytes / 1024).toFixed(1)} KB).`,
+              '',
+              `📄 **[Download PDF (${generatedPdf.filename})](${generatedPdf.pdfUrl})**`,
+            ].join('\n');
+            fullAssistantResponse = cleanSummary;
+            res.write(`data: ${JSON.stringify({ type: 'chunk', delta: cleanSummary })}\n\n`);
           } catch (pdfErr: any) {
             this.logger.warn(`Auto PDF compilation failed: ${pdfErr.message}`);
+            res.write(`data: ${JSON.stringify({ type: 'chunk', delta: fullAssistantResponse })}\n\n`);
           }
         }
 
@@ -266,6 +350,65 @@ export class ChatService {
         res.end();
       },
     });
+  }
+
+  /** Classifies user intent (`pdf` | `image` | `code` | `chat`) via a fast LLM router. */
+  private async classifyIntent(
+    latestMessage: string,
+    history: Array<{ role: string; content: string }>,
+    activeModel: string,
+  ): Promise<'pdf' | 'image' | 'code' | 'chat'> {
+    if (/^\/pdf\b/i.test(latestMessage.trim())) return 'pdf';
+
+    try {
+      const { models } = await this.ollamaService.listModels();
+      const hasRouter = models.some((m) => m.id === MODEL_ROLES.router);
+      const recent = history
+        .slice(-4, -1)
+        .map((m) => `${m.role}: ${m.content.slice(0, 200)}`)
+        .join('\n');
+
+      const raw = await this.ollamaService.complete({
+        model: hasRouter ? MODEL_ROLES.router : activeModel,
+        ...(hasRouter ? { numGpu: 0 } : { priority: GpuPriority.TOOL }),
+        format: 'json',
+        temperature: 0,
+        numPredict: 150,
+        label: 'intent-router',
+        timeoutMs: 15_000,
+        messages: [
+          {
+            role: 'system',
+            content: `Classify the user's request into one output route:
+- "chat": general conversation, Q&A, text explanation, OR when the user asks to write/generate/improve a PROMPT (even if the prompt is about creating a PDF, image, or code!)
+- "pdf": user wants YOU to generate a downloadable PDF document/report/spec right now (including follow-ups like "do the same for visual design" after a PDF)
+- "image": user wants YOU to generate or draw a picture/illustration/photo/logo right now
+- "code": user wants application source code, scripts, debugging, or SQL
+Reply ONLY with compact single-line JSON: {"route":"pdf"} or {"route":"image"} or {"route":"code"} or {"route":"chat"}.`,
+          },
+          {
+            role: 'user',
+            content: `${recent ? `Recent context:\n${recent}\n\n` : ''}Latest message: ${latestMessage}`,
+          },
+        ],
+      });
+      const match = /"route"\s*:\s*"(pdf|image|code|chat)"/i.exec(raw);
+      if (match) {
+        return match[1].toLowerCase() as 'pdf' | 'image' | 'code' | 'chat';
+      }
+      const parsed = JSON.parse(raw) as { route?: string };
+      if (
+        parsed?.route === 'pdf' ||
+        parsed?.route === 'image' ||
+        parsed?.route === 'code' ||
+        parsed?.route === 'chat'
+      ) {
+        return parsed.route;
+      }
+    } catch (err: any) {
+      this.logger.warn(`Intent router fallback to 'chat': ${err?.message ?? err}`);
+    }
+    return 'chat';
   }
 
   /** Rewrites a follow-up user turn into a standalone query using recent conversation history. */

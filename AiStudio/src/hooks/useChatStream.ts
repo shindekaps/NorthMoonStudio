@@ -176,7 +176,9 @@ export function useChatStream({
                 return {
                   ...c,
                   messages: c.messages.map((m) =>
-                    m.id === assistantMsgId ? { ...m, toolCalls: [tool] } : m,
+                    m.id === assistantMsgId
+                      ? { ...m, toolCalls: [...(m.toolCalls || []), tool] }
+                      : m,
                   ),
                 };
               }),

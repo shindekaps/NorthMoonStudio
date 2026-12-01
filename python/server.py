@@ -27,7 +27,7 @@ os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 import pymupdf
 import numpy as np
 import torch
-from diffusers import AutoPipelineForImage2Image, AutoPipelineForText2Image
+from diffusers import AutoPipelineForImage2Image, AutoPipelineForText2Image, FluxPipeline
 from fastapi import FastAPI, HTTPException
 from PIL import Image
 from pydantic import BaseModel, Field
@@ -67,12 +67,26 @@ def _ocr_pil_image(image: Image.Image) -> str:
 
 def _get_device_and_dtype():
     if torch.cuda.is_available():
-        return "cuda", torch.float16
+        dtype = torch.bfloat16 if _is_flux_model(DEFAULT_MODEL) else torch.float16
+        return "cuda", dtype
     return "cpu", torch.float32
 
 
 def _is_turbo_model(model_id: str) -> bool:
-    return "turbo" in model_id.lower()
+    lower = model_id.lower()
+    return "turbo" in lower or "schnell" in lower
+
+
+def _is_flux_model(model_id: str) -> bool:
+    return "flux" in model_id.lower()
+
+
+def _unload_pipelines():
+    global _txt2img_pipe, _img2img_pipe
+    _txt2img_pipe = None
+    _img2img_pipe = None
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
 
 
 def _load_pipelines():
@@ -83,14 +97,25 @@ def _load_pipelines():
     device, dtype = _get_device_and_dtype()
     print(f"Loading diffusion model '{DEFAULT_MODEL}' on {device} ({dtype})...")
 
-    kwargs = {"dtype": dtype, "use_safetensors": True, "cache_dir": MODELS_DIR}
-    if dtype == torch.float16 and "sdxl" in DEFAULT_MODEL.lower():
-        kwargs["variant"] = "fp16"
+    if DEFAULT_MODEL.lower().endswith(".safetensors") and os.path.isfile(DEFAULT_MODEL) and _is_flux_model(DEFAULT_MODEL):
+        txt2img = FluxPipeline.from_single_file(
+            DEFAULT_MODEL,
+            torch_dtype=dtype,
+            cache_dir=MODELS_DIR,
+        )
+    else:
+        kwargs = {"torch_dtype": dtype, "use_safetensors": True, "cache_dir": MODELS_DIR}
+        if dtype == torch.float16 and "sdxl" in DEFAULT_MODEL.lower():
+            kwargs["variant"] = "fp16"
 
-    txt2img = AutoPipelineForText2Image.from_pretrained(DEFAULT_MODEL, **kwargs)
-    txt2img = txt2img.to(device)
+        txt2img = AutoPipelineForText2Image.from_pretrained(DEFAULT_MODEL, **kwargs)
+    if device == "cuda" and _is_flux_model(DEFAULT_MODEL):
+        # CPU offload lets 12B FLUX.1-schnell run comfortably inside 16 GB VRAM + 32 GB RAM
+        txt2img.enable_model_cpu_offload()
+    else:
+        txt2img = txt2img.to(device)
 
-    # Share loaded model weights in VRAM between txt2img and img2img
+    # Share loaded model weights between txt2img and img2img
     img2img = AutoPipelineForImage2Image.from_pipe(txt2img)
 
     _txt2img_pipe = txt2img
@@ -190,11 +215,20 @@ def txt2img(req: Txt2ImgRequest):
         }
         if not is_turbo and req.negative_prompt:
             kwargs["negative_prompt"] = req.negative_prompt
+        if _is_flux_model(DEFAULT_MODEL):
+            kwargs["max_sequence_length"] = 256
 
         result = pipe(**kwargs)
         b64 = _pil_to_base64(result.images[0])
         print(f"[IMG] txt2img completed in {time.perf_counter() - t0:.2f}s.", flush=True)
         return {"images": [b64]}
+
+
+@app.post("/sdapi/v1/unload")
+def unload():
+    with _pipe_lock:
+        _unload_pipelines()
+    return {"status": "unloaded"}
 
 
 @app.post("/sdapi/v1/img2img")

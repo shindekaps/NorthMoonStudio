@@ -46,7 +46,7 @@ export class OllamaService {
     return this.modelsService.unloadOtherModels(keepModel);
   }
 
-  /** Runs a non-streaming completion through the GPU priority scheduler. */
+  /** Runs a non-streaming completion through the GPU priority scheduler (or CPU if `numGpu: 0`). */
   complete(params: {
     model: string;
     messages: OllamaChatMessage[];
@@ -56,6 +56,7 @@ export class OllamaService {
     priority?: GpuPriority;
     label?: string;
     timeoutMs?: number;
+    numGpu?: number;
   }): Promise<string> {
     return this.chatService.complete(params);
   }

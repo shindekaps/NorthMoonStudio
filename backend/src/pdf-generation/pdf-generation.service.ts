@@ -34,13 +34,15 @@ export class PdfGenerationService {
 
     const fencedHtml = /^```html\s*([\s\S]*?)\s*```$/i.exec(raw);
     const unwrapped = fencedHtml ? fencedHtml[1].trim() : raw;
+    const embeddedHtml = /(<!doctype\s+html[\s\S]*<\/html>|<html[\s>][\s\S]*<\/html>)/i.exec(unwrapped);
 
     const isFullHtml =
       dto.format === 'html' ||
+      Boolean(embeddedHtml) ||
       /^<!doctype\s+html/i.test(unwrapped) ||
       /^<html[\s>]/i.test(unwrapped);
     if (isFullHtml) {
-      return unwrapped;
+      return embeddedHtml ? embeddedHtml[1] : unwrapped;
     }
 
     const title = this.escapeHtml((dto.title || 'NorthMoon Studio Document').trim());

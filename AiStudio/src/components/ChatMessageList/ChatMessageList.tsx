@@ -2,6 +2,7 @@ import { AssistantMessage } from "../AssistantMessage/AssistantMessage";
 import { EmptyChatState } from "../EmptyChatState/EmptyChatState";
 import { MarkdownContent } from "../MarkdownContent/MarkdownContent";
 import { ToolCallCard } from "../ToolCallCard/ToolCallCard";
+import { useEffect, useState } from "react";
 import { UserMessage } from "../UserMessage/UserMessage";
 import type { Message } from "../../types";
 
@@ -21,6 +22,24 @@ export interface ChatMessageListProps {
  * Renders either the empty welcome state or the ordered list of user and
  * assistant messages (with tool call cards and streaming indicators).
  */
+function LiveStatusHint({ text }: { text: string }) {
+  const [elapsedSec, setElapsedSec] = useState(0);
+
+  useEffect(() => {
+    setElapsedSec(0);
+    const id = window.setInterval(() => {
+      setElapsedSec((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [text]);
+
+  return (
+    <span className="generating-hint">
+      {text} {elapsedSec > 0 ? `${elapsedSec}s` : ""}
+    </span>
+  );
+}
+
 export function ChatMessageList({
   messages,
   modelName,
@@ -81,7 +100,7 @@ export function ChatMessageList({
               {message.content ? (
                 <MarkdownContent content={message.content} />
               ) : isStreaming ? (
-                <span className="generating-hint">{message.statusText || "Thinking..."}</span>
+                <LiveStatusHint text={message.statusText || "Thinking..."} />
               ) : null}
             </div>
           </AssistantMessage>

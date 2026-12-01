@@ -38,6 +38,7 @@ export class OllamaChatService {
     priority?: GpuPriority;
     label?: string;
     timeoutMs?: number;
+    numGpu?: number;
   }): Promise<string> {
     const {
       model,
@@ -48,9 +49,10 @@ export class OllamaChatService {
       priority = GpuPriority.TOOL,
       label = 'complete',
       timeoutMs = 120_000,
+      numGpu,
     } = params;
 
-    return this.gpuScheduler.runOnGpu(model, priority, label, async () => {
+    const runRequest = async () => {
       const res = await fetch(`${this.baseUrl}/api/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -60,7 +62,13 @@ export class OllamaChatService {
           stream: false,
           think: false,
           keep_alive: '30m',
-          options: { temperature, num_ctx: 16384, num_predict: numPredict },
+          options: {
+            temperature,
+            num_ctx: 16384,
+            num_predict: numPredict,
+            repeat_penalty: 1.1,
+            ...(numGpu !== undefined ? { num_gpu: numGpu } : {}),
+          },
           messages,
         }),
         signal: AbortSignal.timeout(timeoutMs),
@@ -72,7 +80,12 @@ export class OllamaChatService {
       }
       const data = await res.json();
       return (data?.message?.content || '').trim();
-    });
+    };
+
+    if (numGpu === 0) {
+      return runRequest();
+    }
+    return this.gpuScheduler.runOnGpu(model, priority, label, runRequest);
   }
 
   /**
@@ -129,18 +142,16 @@ export class OllamaChatService {
 
     const activeTools = supportsTools && tools && tools.length > 0 ? tools : undefined;
 
-    await this.gpuScheduler.runOnGpu(model, GpuPriority.INTERACTIVE, 'streamChat', async () => {
-      await this.executeStreamLoop({
-        model,
-        preparedMessages,
-        systemPrompt,
-        temperature,
-        activeTools,
-        onToolCalls,
-        onChunk,
-        onDone,
-        onError,
-      });
+    await this.executeStreamLoop({
+      model,
+      preparedMessages,
+      systemPrompt,
+      temperature,
+      activeTools,
+      onToolCalls,
+      onChunk,
+      onDone,
+      onError,
     });
   }
 
@@ -175,6 +186,7 @@ export class OllamaChatService {
             ? [{ role: 'system', content: systemPrompt }, ...preparedMessages]
             : preparedMessages,
           stream: true,
+          think: false,
           keep_alive: '30m',
           options: {
             temperature,
@@ -188,61 +200,74 @@ export class OllamaChatService {
           chatPayload.tools = activeTools;
         }
 
-        const response = await fetch(`${this.baseUrl}/api/chat`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(chatPayload),
-        });
-
-        if (!response.ok || !response.body) {
-          throw new Error(`Ollama chat error: HTTP ${response.status} ${response.statusText}`);
-        }
-
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
         let assistantContent = '';
         let bufferingPotentialToolJson = Boolean(activeTools && round < maxToolRounds);
         let flushedBuffer = false;
         const pendingToolCalls: OllamaToolCall[] = [];
 
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
+        // Acquire the GPU lock ONLY for the Ollama HTTP inference round, releasing it
+        // before running `onToolCalls` (so GPU tools like `generate_image` or `write_code`
+        // can acquire `GpuSchedulerService` without deadlocking).
+        await this.gpuScheduler.runOnGpu(
+          model,
+          GpuPriority.INTERACTIVE,
+          'streamChat',
+          async () => {
+            const response = await fetch(`${this.baseUrl}/api/chat`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(chatPayload),
+            });
 
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split('\n');
-          buffer = lines.pop() || '';
+            if (!response.ok || !response.body) {
+              throw new Error(`Ollama chat error: HTTP ${response.status} ${response.statusText}`);
+            }
 
-          for (const line of lines) {
-            const trimmed = line.trim();
-            if (!trimmed) continue;
-            try {
-              const parsed = JSON.parse(trimmed);
-              if (Array.isArray(parsed.message?.tool_calls) && parsed.message.tool_calls.length > 0) {
-                pendingToolCalls.push(...parsed.message.tool_calls);
-              }
-              if (parsed.message?.content) {
-                assistantContent += parsed.message.content;
-                if (bufferingPotentialToolJson && !flushedBuffer) {
-                  const lead = assistantContent.trimStart();
-                  if (lead.length > 0 && !lead.startsWith('{') && !lead.startsWith('```')) {
-                    // Clearly normal prose, not a JSON tool call — flush buffered prefix and stream live
-                    flushedBuffer = true;
-                    onChunk(assistantContent);
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = '';
+
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+
+              buffer += decoder.decode(value, { stream: true });
+              const lines = buffer.split('\n');
+              buffer = lines.pop() || '';
+
+              for (const line of lines) {
+                const trimmed = line.trim();
+                if (!trimmed) continue;
+                try {
+                  const parsed = JSON.parse(trimmed);
+                  if (Array.isArray(parsed.message?.tool_calls) && parsed.message.tool_calls.length > 0) {
+                    pendingToolCalls.push(...parsed.message.tool_calls);
                   }
-                } else {
-                  onChunk(parsed.message.content);
+                  if (parsed.message?.content) {
+                    assistantContent += parsed.message.content;
+                    if (bufferingPotentialToolJson && !flushedBuffer) {
+                      const lead = assistantContent.trimStart();
+                      const mightBeJsonTool =
+                        lead.startsWith('{') ||
+                        (lead.startsWith('```') && (lead.length < 16 || /^```(?:json)?\s*\{/i.test(lead)));
+                      if (lead.length > 0 && !mightBeJsonTool) {
+                        flushedBuffer = true;
+                        onChunk(assistantContent);
+                      }
+                    } else {
+                      onChunk(parsed.message.content);
+                    }
+                  }
+                  if (parsed.done) {
+                    break;
+                  }
+                } catch {
+                  // Wait for rest of JSON chunk
                 }
               }
-              if (parsed.done) {
-                break;
-              }
-            } catch {
-              // Wait for rest of JSON chunk
             }
-          }
-        }
+          },
+        );
 
         // Handle models that emit tool calls as plain JSON text inside `message.content`
         if (pendingToolCalls.length === 0 && activeTools && round < maxToolRounds) {

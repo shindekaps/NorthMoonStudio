@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { isCpuResidentModel } from './model-roles.config';
 import type { OllamaModelInfo } from './ollama.types';
 
 /**
@@ -34,9 +35,10 @@ export class OllamaModelsService {
         const models: OllamaModelInfo[] = data.models.map((m: any) => {
           const caps: string[] = Array.isArray(m.capabilities) ? m.capabilities : [];
           const name = (m.name || '').toLowerCase();
-          // Exclude pure embedding models (e.g. nomic-embed-text) from the chat model dropdown
+          // Exclude pure embedding/reranker models (e.g. bge-m3, nomic-embed-text) from the chat dropdown
           const isEmbedOnly =
-            (caps.includes('embedding') && !caps.includes('completion')) || name.includes('embed');
+            (caps.includes('embedding') && !caps.includes('completion')) ||
+            isCpuResidentModel(name);
           const isChatModel = !isEmbedOnly;
           const paramSize = m.details?.parameter_size ? ` (${m.details.parameter_size})` : '';
 
@@ -95,7 +97,7 @@ export class OllamaModelsService {
           (name) =>
             Boolean(name) &&
             name !== keepModel &&
-            !name.toLowerCase().includes('embed'),
+            !isCpuResidentModel(name),
         );
 
       if (toUnload.length === 0) return [];
