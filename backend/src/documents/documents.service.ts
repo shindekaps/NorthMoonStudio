@@ -167,12 +167,11 @@ export class DocumentsService {
   }
 
   /**
-   * Probes the Knowledge Base using CPU embeddings + score gate:
-   * - High match (`topDistance <= highThreshold`): attach RAG excerpts.
-   * - Low match (empty KB, no hits, or `topDistance > lowThreshold`): direct answer without RAG.
-   * - Borderline: ask a small/resident LLM judge with the KB manifest (`rag` vs `direct`).
+   * Probes the Knowledge Base using CPU `bge-m3` embeddings + fast KB manifest check:
+   * - High match (`topDistance <= highThreshold` or manifest keyword match): attach RAG excerpts immediately (<100ms).
+   * - Low match (`topDistance > lowThreshold` and no manifest match): direct answer without RAG.
    */
-  async probeKnowledgeBase(query: string, judgeModel?: string): Promise<RagProbeResult> {
+  async probeKnowledgeBase(query: string, _judgeModel?: string): Promise<RagProbeResult> {
     const manifest = this.getKbManifest();
     if (manifest.length === 0) {
       return { decision: 'direct', band: 'low', citations: [] };
@@ -184,56 +183,27 @@ export class DocumentsService {
     }
 
     const topDistance = citations[0].distance ?? 999;
-    const highThreshold = Number(process.env.RAG_HIGH_DISTANCE ?? 0.65);
-    const lowThreshold = Number(process.env.RAG_LOW_DISTANCE ?? 1.15);
+    const highThreshold = Number(process.env.RAG_HIGH_DISTANCE ?? 0.85);
 
     if (topDistance <= highThreshold) {
       return { decision: 'rag', band: 'high', topDistance, citations };
     }
 
-    if (topDistance > lowThreshold) {
-      return { decision: 'direct', band: 'low', topDistance, citations: [] };
+    // Fast keyword overlap against KB manifest (name, summary, topics)
+    const tokens = query
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((t) => t.length >= 3);
+    const manifestCorpus = manifest
+      .map((d) => `${d.name} ${d.summary} ${d.topics.join(' ')}`.toLowerCase())
+      .join(' ');
+    const hasManifestMatch = tokens.some((t) => manifestCorpus.includes(t));
+
+    if (hasManifestMatch) {
+      return { decision: 'rag', band: 'borderline', topDistance, citations };
     }
 
-    // Borderline band: consult LLM judge with the compact KB manifest
-    try {
-      const manifestText = manifest
-        .map(
-          (d, i) =>
-            `${i + 1}. "${d.name}" (${d.pages}p) — ${d.summary} [topics: ${d.topics.join(', ') || 'general'}]`,
-        )
-        .join('\n');
-
-      const raw = await this.ollamaService.complete({
-        model: judgeModel || MODEL_ROLES.chat,
-        priority: GpuPriority.TOOL,
-        format: 'json',
-        temperature: 0,
-        numPredict: 80,
-        label: 'rag-judge',
-        timeoutMs: 25_000,
-        messages: [
-          {
-            role: 'system',
-            content:
-              'You are a retrieval router. Decide if the user query requires excerpts from the listed Knowledge Base documents ("rag") or should be answered directly as general knowledge / creative / coding / design ("direct"). Reply ONLY with JSON: {"route":"rag"} or {"route":"direct"}.',
-          },
-          {
-            role: 'user',
-            content: `Knowledge Base Manifest:\n${manifestText}\n\nUser Query: ${query}`,
-          },
-        ],
-      });
-
-      const parsed = JSON.parse(raw) as { route?: string };
-      if (parsed?.route === 'rag') {
-        return { decision: 'rag', band: 'borderline', topDistance, citations };
-      }
-      return { decision: 'direct', band: 'borderline', topDistance, citations: [] };
-    } catch (err: any) {
-      this.logger.warn(`Borderline RAG judge failed (${err.message}); defaulting to direct.`);
-      return { decision: 'direct', band: 'borderline', topDistance, citations: [] };
-    }
+    return { decision: 'direct', band: 'low', topDistance, citations: [] };
   }
 
   /** Shared helper that embeds chunks via Ollama, generates a doc card, and saves to LanceDB + SQLite. */

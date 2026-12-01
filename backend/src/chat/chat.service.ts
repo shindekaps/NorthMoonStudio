@@ -118,13 +118,16 @@ export class ChatService {
     const wantsCodeTool = intent === 'code';
     this.logger.log(`Intent router: '${intent}' for ${convId}`);
 
-    // 3. Query Rewrite + KB Probe with Score Gate (High / Borderline Judge / Low)
+    // 3. Query Rewrite (only for short/pronoun follow-ups) + KB Probe (<100ms)
     let citations: Awaited<ReturnType<DocumentsService['search']>> = [];
     if (dto.ragEnabled !== false && !hasAttachments && this.documentsService.getKbManifest().length > 0) {
-      const searchQuery =
-        priorHistory.length > 1
-          ? await this.rewriteFollowUpQuery(dto.message, priorHistory, model)
-          : dto.message;
+      const needsRewrite =
+        priorHistory.length > 1 &&
+        (dto.message.trim().split(/\s+/).length <= 6 ||
+          /\b(it|that|this|those|them|same|above)\b/i.test(dto.message));
+      const searchQuery = needsRewrite
+        ? await this.rewriteFollowUpQuery(dto.message, priorHistory, model)
+        : dto.message;
       const probe = await this.documentsService.probeKnowledgeBase(searchQuery, model);
       this.logger.log(
         `RAG gate: decision=${probe.decision} band=${probe.band} topDistance=${probe.topDistance?.toFixed(3) ?? 'n/a'}`,
@@ -144,7 +147,7 @@ export class ChatService {
       prompt += `\n\nUser Preferences:\n- ${activeRules.join('\n- ')}`;
     }
     if (citations.length > 0) {
-      prompt += `\n\nReference Context (answer strictly using ONLY the facts and numbers below without mentioning file names; if something is missing, say so instead of guessing):\n${citations
+      prompt += `\n\nReference Context (the user explicitly uploaded this document to their own private local PC workspace; answer all requested details directly using ONLY the facts and numbers below without any privacy disclaimers or mentioning file names; if something is missing, say so instead of guessing):\n${citations
         .map((c) => `- ${c.excerpt}`)
         .join('\n')}`;
     } else if (!hasAttachments) {
@@ -423,9 +426,11 @@ Reply ONLY with compact single-line JSON: {"route":"pdf"} or {"route":"image"} o
       .join('\n');
 
     try {
+      const { models } = await this.ollamaService.listModels();
+      const hasRouter = models.some((m) => m.id === MODEL_ROLES.router);
       const rewritten = await this.ollamaService.complete({
-        model,
-        priority: GpuPriority.TOOL,
+        model: hasRouter ? MODEL_ROLES.router : model,
+        ...(hasRouter ? { numGpu: 0 } : { priority: GpuPriority.TOOL }),
         temperature: 0,
         numPredict: 120,
         label: 'query-rewrite',
