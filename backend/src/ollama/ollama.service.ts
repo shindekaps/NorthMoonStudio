@@ -52,6 +52,7 @@ export class OllamaService {
     messages: OllamaChatMessage[];
     temperature?: number;
     numPredict?: number;
+    numCtx?: number;
     format?: 'json';
     priority?: GpuPriority;
     label?: string;

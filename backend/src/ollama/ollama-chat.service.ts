@@ -34,6 +34,7 @@ export class OllamaChatService {
     messages: OllamaChatMessage[];
     temperature?: number;
     numPredict?: number;
+    numCtx?: number;
     format?: 'json';
     priority?: GpuPriority;
     label?: string;
@@ -45,6 +46,7 @@ export class OllamaChatService {
       messages,
       temperature = 0.2,
       numPredict = 1024,
+      numCtx = 16384,
       format,
       priority = GpuPriority.TOOL,
       label = 'complete',
@@ -64,7 +66,7 @@ export class OllamaChatService {
           keep_alive: '30m',
           options: {
             temperature,
-            num_ctx: 16384,
+            num_ctx: numCtx,
             num_predict: numPredict,
             repeat_penalty: 1.1,
             ...(numGpu !== undefined ? { num_gpu: numGpu } : {}),

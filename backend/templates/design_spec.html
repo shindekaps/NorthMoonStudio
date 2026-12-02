@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Visual Design Specification</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 18mm 16mm 18mm 16mm;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      font-size: 10pt;
+      line-height: 1.5;
+      color: #14202B;
+      background: #FFFFFF;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+
+    /* Cover Page */
+    .cover-page {
+      min-height: 255mm;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      padding: 12mm 4mm;
+      page-break-after: always;
+      break-after: page;
+    }
+
+    .cover-eyebrow {
+      font-size: 11pt;
+      font-weight: 600;
+      color: #1B6F75;
+      margin-bottom: 10px;
+    }
+
+    .cover-title {
+      margin: 0 0 14px 0;
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 32pt;
+      line-height: 1.15;
+      font-weight: 700;
+      color: #14202B;
+    }
+
+    .cover-lead {
+      margin: 0 0 24px 0;
+      font-size: 12pt;
+      line-height: 1.55;
+      color: #4A5967;
+      max-width: 520px;
+    }
+
+    .cover-meta {
+      font-size: 9.5pt;
+      color: #4A5967;
+      padding: 10px 0;
+      border-top: 1px solid #D5DAD2;
+      border-bottom: 1px solid #D5DAD2;
+      margin-bottom: 28px;
+    }
+
+    /* Swatch Strip */
+    .swatch-row {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 10px;
+      margin-top: 8px;
+    }
+
+    .swatch {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .swatch-chip {
+      display: block;
+      width: 100%;
+      height: 36px;
+      border-radius: 6px;
+    }
+
+    .swatch code {
+      font-family: "Cascadia Code", Consolas, monospace;
+      font-size: 8.5pt;
+      color: #14202B;
+      background: none;
+      padding: 0;
+    }
+
+    .swatch small {
+      font-size: 8pt;
+      color: #4A5967;
+    }
+
+    /* Sections & Headings */
+    .spec-section {
+      margin-bottom: 20px;
+    }
+
+    .spec-section.page-break {
+      page-break-before: always;
+      break-before: page;
+    }
+
+    h2 {
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 15pt;
+      font-weight: 700;
+      color: #14202B;
+      margin: 22px 0 8px 0;
+      padding-bottom: 5px;
+      border-bottom: 1.5px solid #1B6F75;
+      page-break-after: avoid;
+      break-after: avoid;
+    }
+
+    h3 {
+      font-size: 11pt;
+      font-weight: 700;
+      color: #1B6F75;
+      margin: 14px 0 6px 0;
+      page-break-after: avoid;
+      break-after: avoid;
+    }
+
+    p {
+      margin: 0 0 8px 0;
+    }
+
+    ul, ol {
+      margin: 4px 0 10px 0;
+      padding-left: 18px;
+    }
+
+    li {
+      margin-bottom: 4px;
+    }
+
+    /* Inline Code */
+    code {
+      font-family: "Cascadia Code", Consolas, monospace;
+      font-size: 8.8pt;
+      background: #E9ECE7;
+      color: #14202B;
+      padding: 1px 4px;
+      border-radius: 4px;
+    }
+
+    /* Callouts */
+    .callout {
+      background: #F5F6F3;
+      border-left: 3px solid #1B6F75;
+      border-radius: 0 6px 6px 0;
+      padding: 10px 12px;
+      margin: 10px 0 12px 0;
+      font-size: 9.5pt;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    /* Tables */
+    .spec-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 8px 0 14px 0;
+      font-size: 9pt;
+    }
+
+    .spec-table thead {
+      display: table-header-group;
+    }
+
+    .spec-table th {
+      background: #1B6F75;
+      color: #FFFFFF;
+      font-weight: 600;
+      text-align: left;
+      padding: 6px 8px;
+      border: 1px solid #1B6F75;
+    }
+
+    .spec-table td {
+      padding: 6px 8px;
+      border: 1px solid #D5DAD2;
+      vertical-align: top;
+    }
+
+    .spec-table tbody tr:nth-child(even) {
+      background: #F5F6F3;
+    }
+
+    .spec-table tr {
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    /* Code Blocks */
+    .code-block {
+      background: #14202B;
+      color: #E6ECEF;
+      border-radius: 8px;
+      padding: 10px 12px;
+      margin: 8px 0 14px 0;
+      overflow-x: auto;
+      font-family: "Cascadia Code", Consolas, monospace;
+      font-size: 8.5pt;
+      line-height: 1.45;
+      white-space: pre-wrap;
+      word-break: break-word;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .code-block code {
+      background: transparent;
+      color: inherit;
+      padding: 0;
+      font-size: inherit;
+    }
+
+    /* Checklist */
+    .checklist {
+      list-style: none;
+      padding-left: 0;
+    }
+
+    .checklist li {
+      padding-left: 18px;
+      position: relative;
+      margin-bottom: 5px;
+    }
+
+    .checklist li::before {
+      content: "☐";
+      position: absolute;
+      left: 0;
+      color: #1B6F75;
+      font-weight: 700;
+    }
+
+    /* ================= WIREFRAME SCREEN MOCKUPS ================= */
+    .wf-desktop {
+      display: grid;
+      grid-template-columns: 155px 1fr 165px;
+      border: 1.5px solid #7f8a83;
+      border-radius: 10px;
+      overflow: hidden;
+      background: #f5f6f3;
+      margin: 10px 0 16px 0;
+      min-height: 220px;
+      font-size: 8.2pt;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .wf-sidebar {
+      background: #e9ece7;
+      border-right: 1px solid #d5dad2;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .wf-brand {
+      font-weight: 700;
+      font-size: 9.5pt;
+      color: #14202b;
+      margin-bottom: 4px;
+    }
+
+    .wf-nav-item {
+      padding: 5px 8px;
+      border-radius: 5px;
+      color: #4a5967;
+    }
+
+    .wf-nav-item.wf-active {
+      background: #d6eceb;
+      color: #14202b;
+      font-weight: 600;
+    }
+
+    .wf-main {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      background: #f5f6f3;
+    }
+
+    .wf-topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 7px 10px;
+      background: #ffffff;
+      border-bottom: 1px solid #d5dad2;
+      font-weight: 600;
+    }
+
+    .wf-content {
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex: 1;
+    }
+
+    .wf-card {
+      background: #ffffff;
+      border: 1px solid #d5dad2;
+      border-radius: 6px;
+      padding: 8px 10px;
+      color: #14202b;
+    }
+
+    .wf-footer-bar {
+      margin: 0 10px 10px 10px;
+      padding: 7px 10px;
+      background: #ffffff;
+      border: 1px solid #7f8a83;
+      border-radius: 8px;
+      color: #5f6c78;
+    }
+
+    .wf-panel {
+      background: #ffffff;
+      border-left: 1px solid #d5dad2;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .wf-panel-title {
+      font-weight: 700;
+      font-size: 9pt;
+      color: #14202b;
+    }
+
+    .wf-row {
+      display: grid;
+      grid-template-columns: 195px 1fr;
+      gap: 16px;
+      align-items: start;
+      margin: 10px 0 16px 0;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .wf-mobile {
+      border: 2px solid #14202b;
+      border-radius: 16px;
+      overflow: hidden;
+      background: #f5f6f3;
+      min-height: 220px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      font-size: 8pt;
+    }
+
+    .wf-modal {
+      background: #ffffff;
+      border: 1px solid #d5dad2;
+      border-left: 4px solid #e3a72f;
+      border-radius: 10px;
+      padding: 14px;
+      font-size: 8.5pt;
+    }
+
+    .wf-modal-title {
+      font-weight: 700;
+      font-size: 10pt;
+      color: #14202b;
+      margin-bottom: 6px;
+    }
+
+    .wf-modal-body {
+      color: #4a5967;
+      margin: 0 0 12px 0;
+    }
+
+    .wf-modal-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+
+    .wf-btn-primary {
+      display: inline-block;
+      background: #1b6f75;
+      color: #ffffff;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 5px;
+      text-align: center;
+    }
+
+    .wf-btn-sec {
+      display: inline-block;
+      background: #ffffff;
+      color: #14202b;
+      border: 1px solid #7f8a83;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 5px;
+    }
+  </style>
+</head>
+<body>
+  <main class="spec-document">
+    {{BODY}}
+  </main>
+</body>
+</html>

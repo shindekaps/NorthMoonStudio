@@ -1,12 +1,16 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { Response } from 'express';
-import { OllamaService } from '../ollama/ollama.service';
+import { OllamaService, type OllamaChatMessage } from '../ollama/ollama.service';
 import { GpuPriority } from '../ollama/gpu-scheduler.service';
 import { MODEL_ROLES } from '../ollama/model-roles.config';
 import { DocumentsService } from '../documents/documents.service';
 import { MemoryService } from '../memory/memory.service';
 import { ToolsService } from '../tools/tools.service';
-import { PdfGenerationService } from '../pdf-generation/pdf-generation.service';
+import { SkillRouterService } from '../skills/skill-router.service';
+import { SkillSyncService } from '../skills/skill-sync.service';
+import { OutputHandlerRegistry } from '../skills/handlers/output-handler.registry';
+import { OutputValidationError } from '../skills/handlers/output-validator';
+import type { Skill } from '../skills/skills.types';
 import { ConversationsService } from './conversations.service';
 import { AttachmentExtractorService } from './attachment-extractor.service';
 import type { ConversationDto, StreamChatDto } from './chat.types';
@@ -20,8 +24,9 @@ export type {
 } from './chat.types';
 
 /**
- * Orchestrates SSE chat streaming while delegating conversation CRUD to `ConversationsService`
- * and per-message attachment extraction to `AttachmentExtractorService`.
+ * Orchestrates SSE chat streaming while delegating conversation CRUD to `ConversationsService`,
+ * per-message attachment extraction to `AttachmentExtractorService`, and skill routing/rendering
+ * to `SkillRouterService` + `OutputHandlerRegistry`.
  */
 @Injectable()
 export class ChatService {
@@ -34,7 +39,9 @@ export class ChatService {
     private readonly documentsService: DocumentsService,
     private readonly memoryService: MemoryService,
     private readonly toolsService: ToolsService,
-    private readonly pdfGenerationService: PdfGenerationService,
+    private readonly skillRouter: SkillRouterService,
+    private readonly skillSync: SkillSyncService,
+    private readonly outputHandlers: OutputHandlerRegistry,
   ) {}
 
   getConversations(): ConversationDto[] {
@@ -67,14 +74,13 @@ export class ChatService {
 
   /**
    * Streams an Ollama chat response over SSE while persisting user/assistant messages,
-   * running safe inline tools, and optionally grounding on LanceDB RAG or attached files.
+   * running Skill routing + LanceDB RAG retrieval in parallel, and executing skill post-actions.
    */
   async streamChat(res: Response, dto: StreamChatDto) {
     const convId = dto.conversationId;
     const model = dto.model || MODEL_ROLES.chat;
     const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-    // Set SSE headers and flush immediately so Vite proxy and Cloudflare/SSH tunnels stream tokens live
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
@@ -83,17 +89,15 @@ export class ChatService {
 
     this.conversationsService.ensureConversation(convId, model);
 
-    // 1. Extract ephemeral per-message context from attached files (images, PDFs, text/code)
+    // 1. Extract ephemeral per-message context from attached files
     if (dto.attachments && dto.attachments.length > 0) {
       this.logger.log(`Extracting ${dto.attachments.length} attachment(s) for ${convId}...`);
-      res.write(
-        `data: ${JSON.stringify({
-          type: 'status',
-          message: dto.imageGeneration
-            ? 'Preparing attached image...'
-            : 'Extracting text from attached files...',
-        })}\n\n`,
-      );
+      this.sendSse(res, {
+        type: 'status',
+        message: dto.imageGeneration
+          ? 'Preparing attached image...'
+          : 'Extracting text from attached files...',
+      });
     }
     const {
       images: attachedImages,
@@ -101,7 +105,7 @@ export class ChatService {
       storedMetadata: storedAttachments,
     } = await this.attachmentExtractor.extractFromAttachments(dto.attachments);
 
-    // 2. Persist the user message (with attachment metadata/image previews) before starting inference
+    // 2. Persist the user message before starting inference
     const userMsgId = `msg-${Date.now()}`;
     this.conversationsService.saveMessage({
       id: userMsgId,
@@ -111,186 +115,161 @@ export class ChatService {
       timestamp: nowStr,
       attachments: storedAttachments,
     });
-    res.write(`data: ${JSON.stringify({ type: 'user_message_saved', messageId: userMsgId })}\n\n`);
+    this.sendSse(res, { type: 'user_message_saved', messageId: userMsgId });
 
     const priorHistory = this.conversationsService.getMessageHistory(convId);
     const hasAttachments = attachedImages.length > 0 || attachedTextContexts.length > 0;
+    const cleanUserQuery = dto.message.replace(/^\/pdf\b/i, '').trim() || dto.message;
+    const attachmentNames = (dto.attachments || []).map((a) => a.name).filter(Boolean);
+    const routerQuery =
+      attachmentNames.length > 0
+        ? `${cleanUserQuery} [Attached files: ${attachmentNames.join(', ')}]`
+        : cleanUserQuery;
 
-    // 2b. Small LLM intent router (skipped when frontend explicitly enables imageGeneration)
-    const intent = dto.imageGeneration
-      ? 'image'
-      : await this.classifyIntent(dto.message, priorHistory, model);
-    const wantsPdfExport = intent === 'pdf';
-    const wantsImageGen = intent === 'image';
-    const wantsCodeTool = intent === 'code';
-    this.logger.log(`Intent router: '${intent}'${dto.imageGeneration ? ' (forced)' : ''} for ${convId}`);
+    // 3. Run SkillRouter and KB retrieval in parallel
+    const [routeResult, citations] = await Promise.all([
+      dto.imageGeneration
+        ? Promise.resolve({ skillId: 'none', confidence: 0, skill: null })
+        : this.skillRouter.route(
+            routerQuery,
+            priorHistory.slice(-4, -1).map((m) => ({
+              role: m.role as 'user' | 'assistant' | 'system',
+              content:
+                m.role === 'assistant' &&
+                /!\[Generated Image\]\(\/api\/tools\/image\//i.test(m.content)
+                  ? '[Image generated]'
+                  : m.content,
+            })),
+          ),
+      this.retrieveKbCitations(dto, cleanUserQuery, priorHistory, hasAttachments, model),
+    ]);
 
-    // 3. Query Rewrite (only for short/pronoun follow-ups) + KB Probe (<100ms)
-    let citations: Awaited<ReturnType<DocumentsService['search']>> = [];
-    if (dto.ragEnabled !== false && !hasAttachments && this.documentsService.getKbManifest().length > 0) {
-      const needsRewrite =
-        priorHistory.length > 1 &&
-        (dto.message.trim().split(/\s+/).length <= 6 ||
-          /\b(it|that|this|those|them|same|above)\b/i.test(dto.message));
-      const searchQuery = needsRewrite
-        ? await this.rewriteFollowUpQuery(dto.message, priorHistory, model)
-        : dto.message;
-      const probe = await this.documentsService.probeKnowledgeBase(searchQuery, model);
+    let matchedSkill: Skill | null = routeResult.skill;
+    if (!matchedSkill && /^\/pdf\b/i.test(dto.message.trim())) {
+      matchedSkill = this.skillSync.getSkill('general_document') ?? null;
+    }
+
+    if (citations.length > 0) {
+      this.sendSse(res, { type: 'citations', citations });
+    }
+
+    const wantsImageGen =
+      Boolean(dto.imageGeneration) || matchedSkill?.post_action === 'send_to_comfyui';
+
+    if (matchedSkill && !wantsImageGen) {
       this.logger.log(
-        `RAG gate: decision=${probe.decision} band=${probe.band} topDistance=${probe.topDistance?.toFixed(3) ?? 'n/a'}`,
+        `Matched skill "${matchedSkill.id}" (confidence=${routeResult.confidence.toFixed(2)}, post_action=${matchedSkill.post_action}) for ${convId}`,
       );
-      if (probe.decision === 'rag') {
-        citations = probe.citations;
-      }
-    }
-    if (citations.length > 0) {
-      res.write(`data: ${JSON.stringify({ type: 'citations', citations })}\n\n`);
     }
 
-    // 4. Build the system prompt with active memory rules and retrieved RAG / attachment context
-    const activeRules = this.memoryService.getActiveRules();
-    let prompt = dto.systemPrompt || 'You are NorthMoon Studio, a private engineering & design assistant.';
-    if (activeRules.length > 0) {
-      prompt += `\n\nUser Preferences:\n- ${activeRules.join('\n- ')}`;
-    }
-    if (citations.length > 0) {
-      prompt += `\n\nReference Context (the user explicitly uploaded this document to their own private local PC workspace; answer all requested details directly using ONLY the facts and numbers below without any privacy disclaimers or mentioning file names; if something is missing, say so instead of guessing):\n${citations
-        .map((c) => `- ${c.excerpt}`)
-        .join('\n')}`;
-    } else if (!hasAttachments) {
-      prompt += `\n\nNote: No knowledge-base documents are required for this turn. Answer freely and creatively using your own expertise.`;
-    }
-    if (attachedImages.length > 0) {
-      prompt += `\n\nThe user has attached ${attachedImages.length} image(s) to this message. Inspect the attached image(s) directly to answer the user's request.`;
-    }
-    if (attachedTextContexts.length > 0) {
-      prompt += `\n\nAttached File Context for this message (answer STRICTLY using ONLY the topics, facts, and content below; do NOT invent outside topics or repeat sections):\n${attachedTextContexts.join('\n\n')}`;
-    }
-
-    if (wantsPdfExport) {
-      prompt += `\n\nCRITICAL PDF COMPILER RULE: A backend Chromium PDF compiler is attached to your output stream. NEVER say "I cannot create a PDF" or "beyond the scope". NEVER use \`<img>\` tags or external image/font/CSS URLs (they render as broken icons in offline PDFs). Build EVERY system diagram, flowchart, color palette swatch (with exact hex codes), typography scale, and UI screen wireframe using pure self-contained HTML + CSS (\`<div>\`, flexbox/grid, borders, cards, buttons, and sample text). Write at a Principal Engineer / Senior Product Designer level with concrete technical depth. Layout for A4 portrait print width (max-width: 100%, box-sizing: border-box, 1-2 columns max, no horizontal overflow), using \`break-inside: avoid\` on cards/tables/wireframes and \`break-after: avoid\` on headings.`;
-    } else if (/\b(visual\s+design|ui|ux|screen|screens|wireframe|mockup|color|palette)\b/i.test(dto.message)) {
-      prompt += `\n\nDesign Quality Requirement: Provide a complete, concrete visual design directly in your response—never output empty screen boxes, stubs, or "..." placeholders. Include exact hex color tokens, typography, spacing/border-radius, and fully populated screen layouts/components with real sample content.`;
-    }
-
-    // 5. Load ordered conversation history and attach images to the latest user turn
-    const historyRows = this.conversationsService.getMessageHistory(convId);
-    const messages = historyRows.map((r, idx) => {
-      const isLast = idx === historyRows.length - 1;
-      let content = r.content;
-      if (isLast && wantsPdfExport) {
-        const sanitized = content
-          .replace(/^\/pdf\b/i, '')
-          .replace(/\b(in|as|to)\s+(?:a\s+)?pdf(\s+format|\s+file)?\b/gi, 'as a standalone HTML document')
-          .replace(/\b(create|generate|export|make)\s+(?:a\s+)?pdf(\s+file|\s+document)?\b/gi, '$1 a standalone HTML document')
-          .replace(/\bpdf\b/gi, 'HTML document')
-          .trim();
-        content = `${sanitized}\n\nStart your response directly with <!DOCTYPE html> and end with </html>. Output ONLY valid, complete standalone HTML + <style> (custom colors, typography, layout, tables, and inline SVGs). Do NOT include markdown code fences, prose, or instructions like "copy this into an .html file" or "convert to PDF".`;
-      }
-      return isLast && attachedImages.length > 0
-        ? { role: r.role, content, images: attachedImages }
-        : { role: r.role, content };
-    });
-
-    let fullAssistantResponse = '';
-    const executedTools: any[] = [];
-
-    // 5b. Direct FLUX.1 schnell image generation / img2img path when intent === 'image'
+    // 4. Direct FLUX.1 schnell image generation / img2img path
     if (wantsImageGen) {
-      let initImageBase64 = attachedImages.length > 0 ? attachedImages[0] : undefined;
-      if (!initImageBase64 && priorHistory.length > 1) {
-        const conv = this.conversationsService.getConversation(convId);
-        const lastWithImg = [...(conv?.messages || [])]
-          .reverse()
-          .find((m) => m.role === 'user' && m.attachments?.some((a) => a.previewUrl?.startsWith('data:image/')));
-        initImageBase64 = lastWithImg?.attachments?.find((a) =>
-          a.previewUrl?.startsWith('data:image/'),
-        )?.previewUrl;
-      }
-      const lowerMsg = dto.message.toLowerCase();
-      const denoise =
-        initImageBase64 && /\b(face|match|closer|preserve|keep|same|less)\b/.test(lowerMsg)
-          ? 0.35
-          : undefined;
-      res.write(
-        `data: ${JSON.stringify({
-          type: 'status',
-          message: initImageBase64
-            ? 'Editing image (FLUX.1 schnell img2img)...'
-            : 'Creating image (FLUX.1 schnell)...',
-        })}\n\n`,
+      await this.handleImageGeneration(
+        res,
+        convId,
+        dto.message,
+        attachedImages,
+        priorHistory,
+        nowStr,
       );
-      const startedAt = Date.now();
-      const toolRes = await this.toolsService.execute('generate_image', {
-        prompt: dto.message,
-        ...(initImageBase64 ? { initImageBase64 } : {}),
-        ...(denoise ? { denoise } : {}),
-      });
-      const durationSec = ((Date.now() - startedAt) / 1000).toFixed(2);
-      const imageToolCard = {
-        id: `tool-${Date.now()}-0`,
-        toolName: 'generate_image',
-        status: toolRes.imageUrl ? 'done' : 'failed',
-        duration: `${durationSec} s`,
-        args: { prompt: dto.message },
-        result: toolRes.result,
-        ...(toolRes.imageUrl ? { imageUrl: toolRes.imageUrl, filename: toolRes.filename } : {}),
-      };
-      res.write(`data: ${JSON.stringify({ type: 'tool_call', tool: imageToolCard })}\n\n`);
-
-      const replyContent = toolRes.imageUrl
-        ? `![Generated Image](${toolRes.imageUrl})\n\n🖼️ **[Download Image (${toolRes.filename})](${toolRes.imageUrl})**`
-        : toolRes.result;
-      res.write(`data: ${JSON.stringify({ type: 'chunk', delta: replyContent })}\n\n`);
-
-      const assistantMsgId = `msg-${Date.now() + 1}`;
-      this.conversationsService.saveMessage({
-        id: assistantMsgId,
-        conversationId: convId,
-        role: 'assistant',
-        content: replyContent,
-        timestamp: nowStr,
-        toolCalls: [imageToolCard],
-      });
-      this.conversationsService.autoTitleIfNeeded(convId, dto.message);
-      res.write(`data: ${JSON.stringify({ type: 'done', messageId: assistantMsgId })}\n\n`);
-      res.end();
       return;
     }
 
-    // 6. Stream Ollama completion.
-    // For HTML/CSS PDF documents, prefer `MODEL_ROLES.coder` (qwen2.5-coder:14b) if installed
-    // because it produces cleaner HTML/CSS layouts, swatches, and print-safe diagrams.
-    let activeModel = model;
-    if (wantsPdfExport && model !== MODEL_ROLES.coder) {
-      const { models } = await this.ollamaService.listModels();
-      if (models.some((m) => m.id === MODEL_ROLES.coder)) {
-        activeModel = MODEL_ROLES.coder;
-      }
+    // 5. Build the system prompt (using matched skill prompt or default) + RAG / attachment context
+    const systemPrompt = this.buildSystemPrompt(
+      dto.systemPrompt,
+      matchedSkill,
+      citations,
+      hasAttachments,
+      attachedImages.length,
+      attachedTextContexts,
+    );
+
+    // 6. Load ordered conversation history (never storing injected RAG/skill prompts in DB)
+    const activeModel = await this.resolveActiveModel(model, matchedSkill);
+    const modelSupportsVision =
+      activeModel.toLowerCase().includes('vl') ||
+      activeModel.toLowerCase().includes('gemma') ||
+      activeModel.toLowerCase().includes('vision') ||
+      activeModel.toLowerCase().includes('llava');
+    const hasImageOcr = attachedTextContexts.some((t) =>
+      t.startsWith('[Attached Image OCR:'),
+    );
+    // Avoid double Vision OCR + GPU model swap when AttachmentExtractorService already extracted image text
+    const shouldAttachRawImages =
+      attachedImages.length > 0 && (modelSupportsVision || !hasImageOcr);
+
+    const historyRows = this.conversationsService.getMessageHistory(convId);
+    const messages: OllamaChatMessage[] = historyRows
+      .filter((r, idx) => {
+        // Strip prior synthetic file-download summaries so the LLM doesn't mimic them instead of generating full HTML/content
+        if (
+          idx < historyRows.length - 1 &&
+          r.role === 'assistant' &&
+          /Generated\s+\w+\s+document\s+using\s+skill\s+`/i.test(r.content)
+        ) {
+          return false;
+        }
+        return true;
+      })
+      .map((r, idx, arr) => {
+        const isLast = idx === arr.length - 1;
+        let content = isLast ? cleanUserQuery : r.content;
+        // Replace synthetic image markdown links in prior assistant turns so the LLM cannot hallucinate fake /api/tools/image/ URLs
+        if (!isLast && r.role === 'assistant' && /!\[Generated Image\]\(\/api\/tools\/image\//i.test(content)) {
+          content = '[Assistant previously generated an image via ComfyUI.]';
+        }
+        return isLast && shouldAttachRawImages
+          ? { role: r.role as 'user' | 'assistant' | 'system', content, images: attachedImages }
+          : { role: r.role as 'user' | 'assistant' | 'system', content };
+      });
+
+    const hasFilePostAction = Boolean(matchedSkill && matchedSkill.post_action !== 'none');
+
+    // 7. Multi-step execution path for skills with multi_step: true
+    if (matchedSkill?.multi_step && hasFilePostAction) {
+      await this.executeMultiStepSkill(
+        res,
+        convId,
+        matchedSkill,
+        activeModel,
+        systemPrompt,
+        messages,
+        !hasImageOcr ? attachedImages : [],
+        citations,
+        nowStr,
+        dto.message,
+        routeResult.confidence,
+      );
+      return;
     }
 
-    // Skip passing tool schemas when RAG citations, attached file contexts, or explicit
-    // PDF export are active so the model outputs the full document directly without
-    // emitting a short "I created the PDF" placeholder.
-    const useTools = citations.length === 0 && !hasAttachments && !wantsPdfExport;
-    this.logger.log(`Streaming chat completion with model=${activeModel} for ${convId} (tools=${useTools})...`);
-    res.write(
-      `data: ${JSON.stringify({
-        type: 'status',
-        message: wantsPdfExport ? 'Designing & compiling PDF...' : 'Thinking...',
-      })}\n\n`,
+    // 8. Standard streaming execution path
+    let fullAssistantResponse = '';
+    let lastProgressUpdate = 0;
+    const executedTools: any[] = [];
+    const useTools =
+      !matchedSkill && citations.length === 0 && attachedTextContexts.length === 0;
+    const statusMessage = matchedSkill
+      ? `Running skill: ${matchedSkill.name}...`
+      : 'Thinking...';
+
+    this.logger.log(
+      `Streaming chat completion with model=${activeModel} skill=${matchedSkill?.id ?? 'none'} for ${convId} (tools=${useTools})...`,
     );
+    this.sendSse(res, { type: 'status', message: statusMessage });
+
     await this.ollamaService.streamChat({
       model: activeModel,
       messages,
-      systemPrompt: prompt,
+      systemPrompt,
       temperature: dto.temperature ?? 0.7,
       tools: useTools
         ? this.toolsService.getToolDefinitions({
             includeDocumentSearch: false,
             includePdf: false,
-            includeCoder: wantsCodeTool,
-            includeImageGen: wantsImageGen,
+            includeCoder: false,
+            includeImageGen: false,
           })
         : undefined,
       onToolCalls: async (toolCalls) => {
@@ -298,15 +277,7 @@ export class ChatService {
         for (const tc of toolCalls) {
           const startedAt = Date.now();
           const toolName = tc.function?.name || 'unknown';
-          const statusLabel =
-            toolName === 'generate_image'
-              ? 'Creating image (FLUX.1 schnell)...'
-              : toolName === 'write_code'
-                ? 'Writing code (qwen2.5-coder:14b)...'
-                : toolName === 'generate_pdf'
-                  ? 'Compiling PDF...'
-                  : `Running ${toolName}...`;
-          res.write(`data: ${JSON.stringify({ type: 'status', message: statusLabel })}\n\n`);
+          this.sendSse(res, { type: 'status', message: `Running ${toolName}...` });
           const args = tc.function?.arguments || {};
           const toolRes = await this.toolsService.execute(toolName, args);
           const durationSec = ((Date.now() - startedAt) / 1000).toFixed(2);
@@ -322,84 +293,35 @@ export class ChatService {
             ...(toolRes.imageUrl ? { imageUrl: toolRes.imageUrl, filename: toolRes.filename } : {}),
           };
           executedTools.push(toolCard);
-          res.write(`data: ${JSON.stringify({ type: 'tool_call', tool: toolCard })}\n\n`);
+          this.sendSse(res, { type: 'tool_call', tool: toolCard });
           results.push(toolRes.result);
         }
         return results;
       },
       onChunk: (chunk: string) => {
         fullAssistantResponse += chunk;
-        if (!wantsPdfExport) {
-          res.write(`data: ${JSON.stringify({ type: 'chunk', delta: chunk })}\n\n`);
+        if (!hasFilePostAction) {
+          this.sendSse(res, { type: 'chunk', delta: chunk });
+        } else if (matchedSkill && Date.now() - lastProgressUpdate > 1500) {
+          lastProgressUpdate = Date.now();
+          this.sendSse(res, {
+            type: 'status',
+            message: `Generating ${matchedSkill.name} (${fullAssistantResponse.length} chars)...`,
+          });
         }
       },
       onDone: async () => {
-        const pdfTool = executedTools.find((t) => t.toolName === 'generate_pdf' && t.pdfUrl);
-        if (pdfTool && !fullAssistantResponse.includes(`](${pdfTool.pdfUrl})`)) {
-          const downloadNotice = `\n\n---\n📄 **[Download PDF (${pdfTool.filename})](${pdfTool.pdfUrl})**`;
-          fullAssistantResponse += downloadNotice;
-          res.write(`data: ${JSON.stringify({ type: 'chunk', delta: downloadNotice })}\n\n`);
-        }
-
-        const imageTool = executedTools.find((t) => t.toolName === 'generate_image' && t.imageUrl);
-        if (imageTool && !fullAssistantResponse.includes(`![`)) {
-          const imageNotice = `\n\n![Generated Image](${imageTool.imageUrl})\n\n🖼️ **[Download Image (${imageTool.filename})](${imageTool.imageUrl})**`;
-          fullAssistantResponse += imageNotice;
-          res.write(`data: ${JSON.stringify({ type: 'chunk', delta: imageNotice })}\n\n`);
-        }
-
-        const alreadyGeneratedPdf = Boolean(pdfTool);
-        if (wantsPdfExport && !alreadyGeneratedPdf && fullAssistantResponse.trim()) {
-          try {
-            const trimmed = fullAssistantResponse.trim();
-            const fencedHtml = /^```html\s*([\s\S]*?)\s*```$/i.exec(trimmed);
-            const unwrapped = fencedHtml ? fencedHtml[1].trim() : trimmed;
-            const embeddedHtml = /(<!doctype\s+html[\s\S]*<\/html>|<html[\s>][\s\S]*<\/html>)/i.exec(
-              unwrapped,
-            );
-            const htmlPayload = embeddedHtml ? embeddedHtml[1] : unwrapped;
-            const isHtml =
-              Boolean(embeddedHtml) ||
-              /^<!doctype\s+html/i.test(unwrapped) ||
-              /^<html[\s>]/i.test(unwrapped);
-
-            const titleMatch = /<title[^>]*>([^<]+)<\/title>/i.exec(htmlPayload);
-            const docTitle =
-              titleMatch?.[1]?.trim() ||
-              dto.message.split(/\r?\n/)[0].slice(0, 60) ||
-              'NorthMoon Document';
-
-            const pdfStartedAt = Date.now();
-            const generatedPdf = await this.pdfGenerationService.generatePdf({
-              title: docTitle,
-              content: htmlPayload,
-              format: isHtml ? 'html' : 'markdown',
-            });
-            const pdfDurationSec = ((Date.now() - pdfStartedAt) / 1000).toFixed(2);
-            const pdfToolCard = {
-              id: `tool-${Date.now()}-${executedTools.length}`,
-              toolName: 'generate_pdf',
-              status: 'done',
-              duration: `${pdfDurationSec} s`,
-              args: { title: generatedPdf.title, filename: generatedPdf.filename },
-              result: `Generated PDF (${generatedPdf.sizeBytes} bytes)`,
-            };
-            executedTools.push(pdfToolCard);
-            res.write(`data: ${JSON.stringify({ type: 'tool_call', tool: pdfToolCard })}\n\n`);
-
-            const cleanSummary = [
-              `### ${docTitle}`,
-              '',
-              `Generated a custom ${isHtml ? 'HTML/CSS' : 'Markdown'} PDF document (${(generatedPdf.sizeBytes / 1024).toFixed(1)} KB).`,
-              '',
-              `📄 **[Download PDF (${generatedPdf.filename})](${generatedPdf.pdfUrl})**`,
-            ].join('\n');
-            fullAssistantResponse = cleanSummary;
-            res.write(`data: ${JSON.stringify({ type: 'chunk', delta: cleanSummary })}\n\n`);
-          } catch (pdfErr: any) {
-            this.logger.warn(`Auto PDF compilation failed: ${pdfErr.message}`);
-            res.write(`data: ${JSON.stringify({ type: 'chunk', delta: fullAssistantResponse })}\n\n`);
-          }
+        if (matchedSkill && hasFilePostAction && fullAssistantResponse.trim()) {
+          fullAssistantResponse = await this.runSkillPostAction(
+            res,
+            matchedSkill,
+            activeModel,
+            systemPrompt,
+            messages,
+            fullAssistantResponse,
+            executedTools,
+            routeResult.confidence,
+          );
         }
 
         const assistantMsgId = `msg-${Date.now() + 1}`;
@@ -414,74 +336,435 @@ export class ChatService {
         });
 
         this.conversationsService.autoTitleIfNeeded(convId, dto.message);
-
-        res.write(`data: ${JSON.stringify({ type: 'done', messageId: assistantMsgId })}\n\n`);
+        this.sendSse(res, {
+          type: 'done',
+          messageId: assistantMsgId,
+          ...(matchedSkill
+            ? { skillMeta: { skillId: matchedSkill.id, confidence: routeResult.confidence } }
+            : {}),
+        });
         res.end();
       },
       onError: (err: Error) => {
-        res.write(`data: ${JSON.stringify({ type: 'error', error: err.message })}\n\n`);
+        this.sendSse(res, { type: 'error', error: err.message });
         res.end();
       },
     });
   }
 
-  /** Classifies user intent (`pdf` | `image` | `code` | `chat`) via a fast LLM router. */
-  private async classifyIntent(
-    latestMessage: string,
-    history: Array<{ role: string; content: string }>,
-    activeModel: string,
-  ): Promise<'pdf' | 'image' | 'code' | 'chat'> {
-    if (/^\/pdf\b/i.test(latestMessage.trim())) return 'pdf';
+  private sendSse(res: Response, payload: Record<string, unknown>): void {
+    res.write(`data: ${JSON.stringify(payload)}\n\n`);
+  }
 
+  private async retrieveKbCitations(
+    dto: StreamChatDto,
+    query: string,
+    priorHistory: Array<{ role: string; content: string }>,
+    hasAttachments: boolean,
+    model: string,
+  ): Promise<Awaited<ReturnType<DocumentsService['search']>>> {
+    if (
+      dto.ragEnabled === false ||
+      hasAttachments ||
+      this.documentsService.getKbManifest().length === 0
+    ) {
+      return [];
+    }
+
+    const needsRewrite =
+      priorHistory.length > 1 &&
+      (query.trim().split(/\s+/).length <= 6 ||
+        /\b(it|that|this|those|them|same|above)\b/i.test(query));
+
+    const searchQuery = needsRewrite
+      ? await this.rewriteFollowUpQuery(query, priorHistory, model)
+      : query;
+
+    const probe = await this.documentsService.probeKnowledgeBase(searchQuery, model);
+    this.logger.log(
+      `RAG gate: decision=${probe.decision} band=${probe.band} topDistance=${probe.topDistance?.toFixed(3) ?? 'n/a'}`,
+    );
+    return probe.decision === 'rag' ? probe.citations : [];
+  }
+
+  private buildSystemPrompt(
+    overrideSystemPrompt: string | undefined,
+    matchedSkill: Skill | null,
+    citations: Awaited<ReturnType<DocumentsService['search']>>,
+    hasAttachments: boolean,
+    attachedImageCount: number,
+    attachedTextContexts: string[],
+  ): string {
+    const activeRules = this.memoryService.getActiveRules();
+    let prompt =
+      matchedSkill?.prompt ||
+      overrideSystemPrompt ||
+      'You are NorthMoon Studio, a private engineering & design assistant.';
+
+    if (activeRules.length > 0) {
+      prompt += `\n\nUser Preferences:\n- ${activeRules.join('\n- ')}`;
+    }
+    if (citations.length > 0) {
+      prompt += `\n\nReference Context (the user explicitly uploaded this document to their own private local PC workspace; answer all requested details directly using ONLY the facts and numbers below without any privacy disclaimers or mentioning file names; if something is missing, say so instead of guessing):\n${citations
+        .map((c) => `- ${c.excerpt}`)
+        .join('\n')}`;
+    } else if (!hasAttachments && !matchedSkill) {
+      prompt += `\n\nNote: No knowledge-base documents are required for this turn. Answer freely and creatively using your own expertise.`;
+    }
+    if (attachedImageCount > 0) {
+      prompt += `\n\nThe user has attached ${attachedImageCount} image(s) to this message. Inspect the attached image(s) directly to answer the user's request.`;
+    }
+    if (attachedTextContexts.length > 0) {
+      prompt += `\n\nAttached File Context for this message (answer STRICTLY using ONLY the topics, facts, and content below; do NOT invent outside topics or repeat sections):\n${attachedTextContexts.join('\n\n')}`;
+    }
+
+    if (matchedSkill && matchedSkill.post_action !== 'none') {
+      prompt += `\n\nOutput Runtime Note: A backend compiler automatically converts your output into the final downloadable file (${matchedSkill.post_action}). Output the COMPLETE ${matchedSkill.output_type.toUpperCase()} document content directly. NEVER output a download link, file summary, conversational intro, closing remarks, or instructions on converting to PDF.`;
+    }
+
+    return prompt;
+  }
+
+  private async resolveActiveModel(
+    requestedModel: string,
+    skill: Skill | null,
+  ): Promise<string> {
+    if (!skill?.model || skill.model === requestedModel) {
+      return requestedModel;
+    }
     try {
       const { models } = await this.ollamaService.listModels();
-      const hasRouter = models.some((m) => m.id === MODEL_ROLES.router);
-      const recent = history
-        .slice(-4, -1)
-        .map((m) => `${m.role}: ${m.content.slice(0, 200)}`)
-        .join('\n');
+      if (models.some((m) => m.id === skill.model)) {
+        return skill.model;
+      }
+    } catch {
+      // Fallback to requestedModel if model list check fails
+    }
+    return requestedModel;
+  }
 
-      const raw = await this.ollamaService.complete({
-        model: hasRouter ? MODEL_ROLES.router : activeModel,
-        ...(hasRouter ? { numGpu: 0 } : { priority: GpuPriority.TOOL }),
+  private async executeMultiStepSkill(
+    res: Response,
+    convId: string,
+    skill: Skill,
+    activeModel: string,
+    systemPrompt: string,
+    messages: OllamaChatMessage[],
+    attachedImages: string[],
+    citations: Awaited<ReturnType<DocumentsService['search']>>,
+    nowStr: string,
+    rawUserMessage: string,
+    confidence: number,
+  ): Promise<void> {
+    const executedTools: any[] = [];
+    let effectiveSystemPrompt = systemPrompt;
+
+    // Ensure syllabus/document images are always transcribed via Vision OCR before multi-step generation
+    if (attachedImages.length > 0) {
+      this.sendSse(res, {
+        type: 'status',
+        message: `Reading ${attachedImages.length} attached image(s) with Vision OCR...`,
+      });
+      const visionTranscripts = await Promise.all(
+        attachedImages.map((img) =>
+          this.ollamaService.extractTextFromImage(img).catch(() => ''),
+        ),
+      );
+      const validTranscripts = visionTranscripts.filter((t) => Boolean(t?.trim()));
+      if (validTranscripts.length > 0) {
+        effectiveSystemPrompt += `\n\n[Attached Image Vision Transcript (use ONLY the topics/content extracted here)]:\n${validTranscripts.join('\n---\n')}`;
+      }
+    }
+
+    this.sendSse(res, {
+      type: 'status',
+      message: `Planning ${skill.name} sections...`,
+    });
+
+    const lastUserContent = messages[messages.length - 1]?.content || rawUserMessage;
+    let combinedOutput = '';
+
+    try {
+      const outlineRaw = await this.ollamaService.complete({
+        model: activeModel,
         format: 'json',
-        temperature: 0,
-        numPredict: 150,
-        label: 'intent-router',
-        timeoutMs: 15_000,
+        temperature: 0.2,
+        numPredict: 3072,
+        priority: GpuPriority.INTERACTIVE,
+        label: `skill-outline:${skill.id}`,
         messages: [
           {
             role: 'system',
-            content: `Classify the user's request into one output route:
-- "chat": general conversation, Q&A, text explanation, OR when the user asks to write/generate/improve a PROMPT (even if the prompt is about creating a PDF, image, or code!)
-- "pdf": user wants YOU to generate a downloadable PDF document/report/spec right now (including follow-ups like "do the same for visual design" after a PDF)
-- "image": user wants YOU to generate or draw a picture/illustration/photo/logo right now, OR pastes a standalone image-generation prompt (e.g. "High-resolution, photorealistic image — ...")
-- "code": user wants application source code, scripts, debugging, or SQL
-Reply ONLY with compact single-line JSON: {"route":"pdf"} or {"route":"image"} or {"route":"code"} or {"route":"chat"}.`,
+            content: `${effectiveSystemPrompt}\n\nFirst, plan the document into 3 to 6 balanced parts (including any cover page/header in Part 1) grounded in the provided context. Return compact JSON ONLY (NO HTML inside the JSON): {"sections": [{"title": "<part title>", "instructions": "<concise 1-2 sentence scope of sections/items to cover>"}]}`,
           },
-          {
-            role: 'user',
-            content: `${recent ? `Recent context:\n${recent}\n\n` : ''}Latest message: ${latestMessage}`,
-          },
+          { role: 'user', content: lastUserContent },
         ],
       });
-      const match = /"route"\s*:\s*"(pdf|image|code|chat)"/i.exec(raw);
-      if (match) {
-        return match[1].toLowerCase() as 'pdf' | 'image' | 'code' | 'chat';
+
+      const cleanedOutline = outlineRaw
+        .trim()
+        .replace(/^```json\s*/i, '')
+        .replace(/^```\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+
+      const outline = JSON.parse(cleanedOutline) as {
+        preamble?: string;
+        sections?: Array<{ title: string; instructions: string }>;
+      };
+
+      if (Array.isArray(outline.sections) && outline.sections.length > 0) {
+        const parts: string[] = [];
+        if (outline.preamble?.trim()) {
+          parts.push(outline.preamble.trim());
+        }
+
+        for (let i = 0; i < outline.sections.length; i++) {
+          const sec = outline.sections[i];
+          this.sendSse(res, {
+            type: 'status',
+            message: `Generating ${skill.name} (${i + 1}/${outline.sections.length}: ${sec.title})...`,
+          });
+
+          const sectionText = await this.ollamaService.complete({
+            model: activeModel,
+            temperature: 0.4,
+            numPredict: 4096,
+            priority: GpuPriority.INTERACTIVE,
+            label: `skill-section:${skill.id}:${i + 1}`,
+            messages: [
+              { role: 'system', content: effectiveSystemPrompt },
+              {
+                role: 'user',
+                content: `${lastUserContent}\n\nGenerate ONLY Part ${i + 1} of ${outline.sections.length} following the exact output format rules (no outer html/body wrappers, no markdown fences, and stay strictly grounded in any provided context/syllabus):\nPart Title: ${sec.title}\nScope: ${sec.instructions}`,
+              },
+            ],
+          });
+
+          parts.push(sectionText.trim());
+        }
+
+        combinedOutput = parts.join('\n\n');
       }
-      const parsed = JSON.parse(raw) as { route?: string };
-      if (
-        parsed?.route === 'pdf' ||
-        parsed?.route === 'image' ||
-        parsed?.route === 'code' ||
-        parsed?.route === 'chat'
-      ) {
-        return parsed.route;
-      }
-    } catch (err: any) {
-      this.logger.warn(`Intent router fallback to 'chat': ${err?.message ?? err}`);
+    } catch (err) {
+      this.logger.warn(
+        `Multi-step outline failed for ${skill.id}, falling back to single pass: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
-    return 'chat';
+
+    if (!combinedOutput.trim()) {
+      this.sendSse(res, { type: 'status', message: `Running skill: ${skill.name}...` });
+      const textOnlyMessages = messages.map((m) => ({
+        role: m.role,
+        content: m.content,
+      }));
+      combinedOutput = await this.ollamaService.complete({
+        model: activeModel,
+        temperature: 0.5,
+        numPredict: 8192,
+        priority: GpuPriority.INTERACTIVE,
+        label: `skill-single:${skill.id}`,
+        messages: [{ role: 'system', content: effectiveSystemPrompt }, ...textOnlyMessages],
+      });
+    }
+
+    const finalText = await this.runSkillPostAction(
+      res,
+      skill,
+      activeModel,
+      effectiveSystemPrompt,
+      messages,
+      combinedOutput,
+      executedTools,
+      confidence,
+    );
+
+    const assistantMsgId = `msg-${Date.now() + 1}`;
+    this.conversationsService.saveMessage({
+      id: assistantMsgId,
+      conversationId: convId,
+      role: 'assistant',
+      content: finalText,
+      timestamp: nowStr,
+      citations,
+      toolCalls: executedTools.length > 0 ? executedTools : undefined,
+    });
+    this.conversationsService.autoTitleIfNeeded(convId, rawUserMessage);
+    this.sendSse(res, {
+      type: 'done',
+      messageId: assistantMsgId,
+      skillMeta: { skillId: skill.id, confidence },
+    });
+    res.end();
+  }
+
+  private async runSkillPostAction(
+    res: Response,
+    skill: Skill,
+    activeModel: string,
+    systemPrompt: string,
+    messages: OllamaChatMessage[],
+    rawOutput: string,
+    executedTools: any[],
+    confidence: number,
+  ): Promise<string> {
+    this.sendSse(res, {
+      type: 'status',
+      message: `Compiling ${skill.name} output...`,
+    });
+
+    const startedAt = Date.now();
+    let candidate = rawOutput;
+
+    try {
+      let result;
+      try {
+        result = await this.outputHandlers.execute(candidate, skill);
+      } catch (err) {
+        if (
+          err instanceof OutputValidationError &&
+          (skill.output_type === 'json' ||
+            skill.output_type === 'image_prompt' ||
+            skill.output_type === 'html')
+        ) {
+          const isJson =
+            skill.output_type === 'json' || skill.output_type === 'image_prompt';
+          this.logger.warn(
+            `Retrying ${skill.id} after ${skill.output_type} validation error: ${err.message}`,
+          );
+          candidate = await this.ollamaService.complete({
+            model: activeModel,
+            ...(isJson ? { format: 'json' as const } : {}),
+            temperature: 0.2,
+            numPredict: 8192,
+            priority: GpuPriority.INTERACTIVE,
+            label: `skill-retry:${skill.id}`,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              ...messages.map((m) => ({ role: m.role, content: m.content })),
+              { role: 'assistant', content: rawOutput },
+              {
+                role: 'user',
+                content: isJson
+                  ? `Your previous output failed validation: ${err.message}. Return ONLY valid JSON fixing this error.`
+                  : `Your previous output failed validation: ${err.message}. Output ONLY the complete raw HTML document content (never a summary or download link).`,
+              },
+            ],
+          });
+          result = await this.outputHandlers.execute(candidate, skill);
+        } else {
+          throw err;
+        }
+      }
+
+      if (result.type === 'file' && result.url) {
+        const durationSec = ((Date.now() - startedAt) / 1000).toFixed(2);
+        const toolCard = {
+          id: `tool-${Date.now()}-${executedTools.length}`,
+          toolName: skill.post_action === 'render_pdf' ? 'generate_pdf' : `skill:${skill.id}`,
+          status: 'done',
+          duration: `${durationSec} s`,
+          args: {
+            skillId: skill.id,
+            template: skill.template ?? 'plain',
+            confidence,
+          },
+          result: `Generated ${result.fileName}`,
+          ...(skill.post_action === 'render_pdf'
+            ? { pdfUrl: result.url, filename: result.fileName }
+            : {}),
+        };
+        executedTools.push(toolCard);
+        this.sendSse(res, { type: 'tool_call', tool: toolCard });
+
+        const extLabel = (result.fileName?.split('.').pop() || 'FILE').toUpperCase();
+        const summary = [
+          `### ${skill.name}`,
+          '',
+          `Generated ${extLabel} document using skill \`${skill.id}\`${skill.template ? ` (template: \`${skill.template}\`)` : ''}.`,
+          '',
+          `📄 **[Download ${extLabel} (${result.fileName})](${result.url})**`,
+        ].join('\n');
+
+        this.sendSse(res, { type: 'chunk', delta: summary });
+        return summary;
+      }
+
+      const text = result.text ?? candidate;
+      this.sendSse(res, { type: 'chunk', delta: text });
+      return text;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.logger.warn(`Skill post-action "${skill.post_action}" failed: ${msg}`);
+      this.sendSse(res, { type: 'chunk', delta: rawOutput });
+      return rawOutput;
+    }
+  }
+
+  private async handleImageGeneration(
+    res: Response,
+    convId: string,
+    userMessage: string,
+    attachedImages: string[],
+    priorHistory: Array<{ role: string; content: string }>,
+    nowStr: string,
+  ): Promise<void> {
+    let initImageBase64 = attachedImages.length > 0 ? attachedImages[0] : undefined;
+    if (!initImageBase64 && priorHistory.length > 1) {
+      const conv = this.conversationsService.getConversation(convId);
+      const lastWithImg = [...(conv?.messages || [])]
+        .reverse()
+        .find((m) => m.role === 'user' && m.attachments?.some((a) => a.previewUrl?.startsWith('data:image/')));
+      initImageBase64 = lastWithImg?.attachments?.find((a) =>
+        a.previewUrl?.startsWith('data:image/'),
+      )?.previewUrl;
+    }
+    const lowerMsg = userMessage.toLowerCase();
+    const denoise =
+      initImageBase64 && /\b(face|match|closer|preserve|keep|same|less)\b/.test(lowerMsg)
+        ? 0.35
+        : undefined;
+    this.sendSse(res, {
+      type: 'status',
+      message: initImageBase64
+        ? 'Editing image (FLUX.1 schnell img2img)...'
+        : 'Creating image (FLUX.1 schnell)...',
+    });
+    const startedAt = Date.now();
+    const toolRes = await this.toolsService.execute('generate_image', {
+      prompt: userMessage,
+      ...(initImageBase64 ? { initImageBase64 } : {}),
+      ...(denoise ? { denoise } : {}),
+    });
+    const durationSec = ((Date.now() - startedAt) / 1000).toFixed(2);
+    const imageToolCard = {
+      id: `tool-${Date.now()}-0`,
+      toolName: 'generate_image',
+      status: toolRes.imageUrl ? 'done' : 'failed',
+      duration: `${durationSec} s`,
+      args: { prompt: userMessage },
+      result: toolRes.result,
+      ...(toolRes.imageUrl ? { imageUrl: toolRes.imageUrl, filename: toolRes.filename } : {}),
+    };
+    this.sendSse(res, { type: 'tool_call', tool: imageToolCard });
+
+    const replyContent = toolRes.imageUrl
+      ? `![Generated Image](${toolRes.imageUrl})\n\n🖼️ **[Download Image (${toolRes.filename})](${toolRes.imageUrl})**`
+      : toolRes.result;
+    this.sendSse(res, { type: 'chunk', delta: replyContent });
+
+    const assistantMsgId = `msg-${Date.now() + 1}`;
+    this.conversationsService.saveMessage({
+      id: assistantMsgId,
+      conversationId: convId,
+      role: 'assistant',
+      content: replyContent,
+      timestamp: nowStr,
+      toolCalls: [imageToolCard],
+    });
+    this.conversationsService.autoTitleIfNeeded(convId, userMessage);
+    this.sendSse(res, { type: 'done', messageId: assistantMsgId });
+    res.end();
   }
 
   /** Rewrites a follow-up user turn into a standalone query using recent conversation history. */

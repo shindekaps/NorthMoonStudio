@@ -25,6 +25,7 @@ flowchart TB
     AppModule --> FeedbackModule["FeedbackModule\n(src/feedback/feedback.module.ts)"]
     AppModule --> ToolsModule["ToolsModule\n(src/tools/tools.module.ts)"]
     AppModule --> PdfGenerationModule["PdfGenerationModule\n(src/pdf-generation/pdf-generation.module.ts)"]
+    AppModule --> SkillsModule["SkillsModule\n(src/skills/skills.module.ts)"]
 
     subgraph Chat["Chat Domain"]
         ChatController["ChatController\n(/api)"] --> ChatService["ChatService"]
@@ -136,6 +137,7 @@ sequenceDiagram
 | `FeedbackModule` | `FeedbackController` | `/api/feedback` | `GET /`, `POST /`, `PATCH /:id/approve`, `PATCH /:id/sensitive`, `GET /export` | `FeedbackService` |
 | `ToolsModule` | `ToolsController` | `/api/tools` | `POST /execute` (`calculator`, `document_search`, `write_file`, `generate_pdf`, `write_code`, `generate_image`), `GET /image/:filename` | `ToolsService`, `ImageGenerationService` |
 | `PdfGenerationModule` | `PdfGenerationController` | `/api/pdf` | `POST /generate`, `GET /file/:filename` | `PdfGenerationService` |
+| `SkillsModule` | `SkillsAdminController`, `SkillsFilesController` | `/api/admin/skills`, `/api/files` | `POST /`, `GET /`, `GET /:id`, `DELETE /:id`, `POST /resync`, `GET /:id` (file download) | `SkillSyncService`, `SkillVectorService`, `SkillRouterService`, `OutputHandlerRegistry` |
 
 ---
 
@@ -150,6 +152,7 @@ sequenceDiagram
 
 ### LanceDB (`data/lancedb`)
 - `document_chunks` — CPU-embedded vector chunks (`bge-m3` 1024-dim / configurable `EMBED_MODEL`; `id`, `documentId`, `documentName`, `page`, `text`, `vector`)
+- `skills` — CPU-embedded skill `description` and `examples` index (`skill_id`, `hash`, `name`, `description`, `output_type`, `post_action`, `template`, `model`, `multi_step`, `enabled`, `version`, `source`, `embed_model`, `vector`)
 
 ### Source Files (`backend/src/`)
 - Entry & Root: `main.ts`, `app.module.ts`, `app.controller.ts`, `app.service.ts`
@@ -161,4 +164,5 @@ sequenceDiagram
 - Ollama: `ollama/ollama.module.ts`, `ollama/ollama.service.ts`, `ollama/ollama-models.service.ts`, `ollama/ollama-embeddings.service.ts`, `ollama/ollama-vision.service.ts`, `ollama/ollama-chat.service.ts`, `ollama/gpu-scheduler.service.ts`, `ollama/model-roles.config.ts`, `ollama/ollama.types.ts`
 - Tools: `tools/tools.module.ts`, `tools/tools.controller.ts`, `tools/tools.service.ts`, `tools/image-generation.service.ts`, `tools/image-generation.service.ts`
 - PDF Generation: `pdf-generation/pdf-generation.module.ts`, `pdf-generation/pdf-generation.controller.ts`, `pdf-generation/pdf-generation.service.ts`, `pdf-generation/pdf-generation.types.ts`, `pdf-generation/pdf-generation.service.spec.ts`
+- Skills: `skills/skills.module.ts`, `skills/skills.types.ts`, `skills/skill.schema.ts`, `skills/skill.parser.ts`, `skills/skill-vector.service.ts`, `skills/skill-sync.service.ts`, `skills/skill-router.service.ts`, `skills/skills-admin.controller.ts`, `skills/handlers/*`
 - Tests: `src/app.controller.spec.ts`, `test/app.e2e-spec.ts`
