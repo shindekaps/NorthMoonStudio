@@ -70,10 +70,22 @@ export interface GeneratedAttachment {
   mime: string;
   size: number;
   status: "generating" | "ready" | "failed";
+  version?: number;
+  changeSummary?: string;
   progress?: { done: number; total: number };
   url?: string;
   previewUrl?: string;
   codeUrl?: string;
+}
+
+export interface ArtifactVersionInfo {
+  id: string;
+  artifactId: string;
+  version: number;
+  parentVersion?: number;
+  changeSummary?: string;
+  createdAt: string;
+  isCurrent: boolean;
 }
 
 export function isGeneratedAttachment(

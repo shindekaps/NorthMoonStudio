@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Post, Res } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Param, Post, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import * as fs from 'node:fs';
 import { ArtifactsService } from './artifacts.service';
@@ -27,8 +27,8 @@ export class ArtifactsController {
       return;
     }
 
-    if (record.mime === 'application/pdf') {
-      res.setHeader('Content-Type', 'application/pdf');
+    if (record.mime === 'application/pdf' || record.mime.startsWith('image/')) {
+      res.setHeader('Content-Type', record.mime);
       res.setHeader(
         'Content-Disposition',
         `inline; filename="${record.name}"`,
@@ -59,6 +59,7 @@ export class ArtifactsController {
       kind: record.kind,
       mime: record.mime,
       size: record.size,
+      version: record.currentVersion,
       code,
     };
   }
@@ -75,7 +76,32 @@ export class ArtifactsController {
     fs.createReadStream(record.path).pipe(res);
   }
 
-  /** Records when a user clicks/opens a file card in the UI. */
+  /** Lists saved versions for an artifact sorted newest first. */
+  @Get(':id/versions')
+  listVersions(@Param('id') id: string) {
+    const record = this.artifacts.getArtifact(id);
+    return {
+      artifactId: record.id,
+      currentVersion: record.currentVersion,
+      versions: this.artifacts.listVersions(id),
+    };
+  }
+
+  /** Restores a previous saved version of an artifact as the active head version. */
+  @Post(':id/restore/:version')
+  restoreVersion(@Param('id') id: string, @Param('version') versionParam: string) {
+    const version = Number(versionParam);
+    if (!Number.isInteger(version) || version < 1) {
+      throw new BadRequestException('Invalid version number');
+    }
+    const updated = this.artifacts.restoreVersion(id, version);
+    return {
+      artifact: updated,
+      versions: this.artifacts.listVersions(id),
+    };
+  }
+
+  /** Records when a user clicks/opens a file card in the UI (and sets active artifact). */
   @Post(':id/open')
   markOpened(@Param('id') id: string) {
     this.artifacts.getArtifact(id);

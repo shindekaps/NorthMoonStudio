@@ -18,10 +18,15 @@ import {
 import { renderWireframe, type WireframeSpec } from '../design-spec/wireframe-renderer';
 import type { Skill, SkillPostAction } from '../skills.types';
 import {
+  DOCUMENT_EDIT_PLAN_SCHEMA,
   DOCUMENT_OUTLINE_SCHEMA,
   PALETTE_HUES_SCHEMA,
   PRESENTATION_SCHEMA,
   SCREEN_PLAN_SCHEMA,
+  UI_EDIT_PLAN_SCHEMA,
+  WIREFRAME_SCHEMA,
+  type DocumentBlockType,
+  type DocumentEditPlan,
   type DocumentOutline,
   type DocumentOutlineSection,
   type NavigationStyle,
@@ -31,6 +36,7 @@ import {
   type ScreenLayoutType,
   type ScreenPlan,
   type ScreenPlanItem,
+  type UiEditPlan,
 } from './pipeline.types';
 import { SkillLoaderService, type CbseBlueprintPreset } from './skill-loader.service';
 import {
@@ -50,6 +56,35 @@ const ALLOWED_LAYOUTS = new Set<ScreenLayoutType>([
 ]);
 
 const ALLOWED_NAVS = new Set<NavigationStyle>(['sidebar', 'topbar', 'bottom-tabs']);
+
+const FORCE_BLOCK: Array<[RegExp, DocumentBlockType]> = [
+  [/wireframe|mock-?up|layout|screen/i, 'wireframe'],
+  [/colou?r|palette|token/i, 'table'],
+  [/checklist|qa/i, 'checklist'],
+];
+
+const EXTERNAL_TOOL_NAMES =
+  /\b(Figma|Adobe\s+XD|Sketch|Canva|Illustrator|InVision|Balsamiq)\b/;
+const ADVICE_PHRASES =
+  /you can use the following|consider using|tools?\s+(?:such\s+as|like)|we recommend using/i;
+
+export function isAdviceOutput(html: string, userQuery = ''): boolean {
+  if (EXTERNAL_TOOL_NAMES.test(html) && !EXTERNAL_TOOL_NAMES.test(userQuery)) {
+    return true;
+  }
+  return ADVICE_PHRASES.test(html);
+}
+
+export function applyUniqueTextEdit(
+  html: string,
+  find: string | undefined,
+  replace: string | undefined,
+): string | null {
+  if (!find || replace === undefined) return null;
+  const parts = html.split(find);
+  if (parts.length !== 2) return null;
+  return parts[0] + replace + parts[1];
+}
 
 @Injectable()
 export class PipelineRunnerService {
@@ -335,6 +370,15 @@ export class PipelineRunnerService {
       promptTokens,
       outputTokens,
       durationMs,
+      sourceState: {
+        kind: 'ui',
+        skillId: params.skill.id,
+        appName: plan.appName,
+        plan,
+        tokensCss,
+        screens: screensById,
+        userQuery: params.userQuery,
+      },
     };
   }
 
@@ -539,10 +583,10 @@ export class PipelineRunnerService {
           });
           continue;
         }
-        if (sec.blocks.includes('wireframe') || /layout|wireframe|screen/i.test(sec.heading)) {
+        if (sec.blocks.includes('wireframe') || (outline.type === 'design_spec' && /layout|wireframe|screen/i.test(sec.heading))) {
           const wfRes = await this.ollamaService.completeDetailed({
             model: MODEL_ROLES.chat,
-            format: 'json',
+            format: WIREFRAME_SCHEMA,
             temperature: 0.2,
             numCtx: 8192,
             numPredict: 1200,
@@ -555,7 +599,7 @@ export class PipelineRunnerService {
               {
                 role: 'system',
                 content:
-                  'Return ONLY compact JSON for a UI wireframe: {"variant":"sidebar"|"topnav","brand":"...","primaryAction":"...","nav":["..."],"activeNav":0,"topbar":["..."],"cards":[{"title":"...","text":"..."}],"footer":"...","panel":{"title":"...","cards":["..."]},"mobile":{"title":"...","footer":"..."},"modal":{"title":"...","body":"...","cancel":"Cancel","confirm":"Confirm"}}. Use realistic app labels, never placeholders.',
+                  'Return ONLY compact JSON for a UI wireframe matching the schema. Use realistic app labels, never placeholders or tool names.',
               },
               { role: 'user', content: `${outline.title}: ${sec.purpose || sec.heading}` },
             ],
@@ -578,6 +622,46 @@ export class PipelineRunnerService {
           });
           continue;
         }
+      }
+
+      if (sec.blocks.includes('wireframe')) {
+        const wfRes = await this.ollamaService.completeDetailed({
+          model: MODEL_ROLES.chat,
+          format: WIREFRAME_SCHEMA,
+          temperature: 0.2,
+          numCtx: 8192,
+          numPredict: 1200,
+          repeatPenalty: 1.05,
+          think: false,
+          priority: GpuPriority.INTERACTIVE,
+          timeoutMs: 90_000,
+          label: `doc-wireframe:${sec.id}`,
+          messages: [
+            {
+              role: 'system',
+              content:
+                'Return ONLY compact JSON for a UI wireframe matching the schema. Use realistic app labels, never placeholders or tool names.',
+            },
+            { role: 'user', content: `${outline.title}: ${sec.purpose || sec.heading}` },
+          ],
+        });
+        promptTokens += wfRes.promptTokens ?? 0;
+        outputTokens += wfRes.outputTokens ?? 0;
+        const wfHtml = this.tryRenderWireframeFromJson(wfRes.text, outline.title);
+        sectionHtmlById[sec.id] = `<section class="spec-section">
+  <h2>${this.esc(sec.heading)}</h2>
+  ${wfHtml}
+</section>`;
+        units.push({
+          id: sec.id,
+          title: sec.heading,
+          status: 'ok',
+          attempts: 1,
+          promptTokens: wfRes.promptTokens ?? 0,
+          outputTokens: wfRes.outputTokens ?? 0,
+          failureReasons: [],
+        });
+        continue;
       }
 
       const secRes = await this.ollamaService.completeDetailed({
@@ -611,7 +695,7 @@ export class PipelineRunnerService {
       promptTokens += secRes.promptTokens ?? 0;
       outputTokens += secRes.outputTokens ?? 0;
 
-      const check = this.validateDocumentSection(secRes.text, secRes);
+      const check = this.validateDocumentSection(secRes.text, secRes, params.userQuery, sec);
       const unit: PipelineUnitTelemetry = {
         id: sec.id,
         title: sec.heading,
@@ -662,14 +746,27 @@ export class PipelineRunnerService {
             },
             {
               role: 'user',
-              content: `Previous output failed validation (${item.unit.failureReasons.join(', ')}). Regenerate ONLY <section class="spec-section"><h2>${item.sec.heading}</h2>...</section> completely with zero placeholders.`,
+              content: [
+                `Previous output failed validation (${item.unit.failureReasons.join(', ')}).`,
+                item.unit.failureReasons.includes('advice_instead_of_content')
+                  ? 'Write the ACTUAL concrete content for this app directly. NEVER recommend external tools (Figma, Adobe XD, Sketch, Canva, Illustrator) or say "consider using" / "you can use the following".'
+                  : '',
+                `Regenerate ONLY <section class="spec-section"><h2>${item.sec.heading}</h2>...</section> completely with zero placeholders.`,
+              ]
+                .filter(Boolean)
+                .join('\n'),
             },
           ],
         });
         promptTokens += repairRes.promptTokens ?? 0;
         outputTokens += repairRes.outputTokens ?? 0;
 
-        const recheck = this.validateDocumentSection(repairRes.text, repairRes);
+        const recheck = this.validateDocumentSection(
+          repairRes.text,
+          repairRes,
+          params.userQuery,
+          item.sec,
+        );
         item.unit.attempts++;
         item.unit.promptTokens += repairRes.promptTokens ?? 0;
         item.unit.outputTokens += repairRes.outputTokens ?? 0;
@@ -684,21 +781,8 @@ export class PipelineRunnerService {
       pending = nextPending;
     }
 
-    const coverHtml =
-      outline.type === 'design_spec'
-        ? `<section class="cover-page">
-  <div class="cover-eyebrow">Visual Design Specification</div>
-  <h1 class="cover-title">${this.esc(outline.title)}</h1>
-  <p class="cover-lead">Production visual design system tokens, verified WCAG AA contrast pairs, layout specs, and implementation tokens.</p>
-  <div class="cover-meta">Version 1.0 &nbsp;|&nbsp; Light and dark themes</div>
-  ${colorSystem ? colorSystem.swatchStripHtml : ''}
-</section>`
-        : `<h1>${this.esc(outline.title)}</h1>`;
-
-    const assembledHtml = [
-      coverHtml,
-      ...outline.sections.map((s) => sectionHtmlById[s.id] ?? ''),
-    ].join('\n\n');
+    const assembledHtml = this.assembleDocumentHtml(outline, sectionHtmlById, colorSystem);
+    const theme = outline.type === 'report' ? 'formal' : 'clean';
 
     const durationMs = Date.now() - startedAt;
     const anyFailed = units.some((u) => u.status === 'failed');
@@ -725,7 +809,7 @@ export class PipelineRunnerService {
       title: outline.title,
       outputType: 'html',
       postAction,
-      theme: outline.type === 'report' ? 'formal' : 'clean',
+      theme,
       tokensCss: colorSystem?.documentThemeCss,
       injectedChunks,
       units,
@@ -733,6 +817,19 @@ export class PipelineRunnerService {
       promptTokens,
       outputTokens,
       durationMs,
+      sourceState: {
+        kind: 'document',
+        skillId: params.skill.id,
+        documentType: outline.type,
+        postAction,
+        title: outline.title,
+        theme,
+        tokensCss: colorSystem?.documentThemeCss,
+        outline,
+        colorSystem,
+        sections: sectionHtmlById,
+        userQuery: params.userQuery,
+      },
     };
   }
 
@@ -841,6 +938,16 @@ export class PipelineRunnerService {
       promptTokens,
       outputTokens,
       durationMs,
+      sourceState: {
+        kind: 'document',
+        skillId: params.skill.id,
+        documentType: 'presentation',
+        postAction: 'render_pptx',
+        title,
+        theme: 'clean',
+        slidesJson: jsonText,
+        userQuery: params.userQuery,
+      },
     };
   }
 
@@ -867,6 +974,656 @@ export class PipelineRunnerService {
       .join('\n');
   }
 
+  private assembleDocumentHtml(
+    outline: DocumentOutline,
+    sectionHtmlById: Record<string, string>,
+    colorSystem?: DerivedColorSystem | null,
+    version = 1,
+  ): string {
+    const coverHtml =
+      outline.type === 'design_spec'
+        ? `<section class="cover-page">
+  <div class="cover-eyebrow">Visual Design Specification</div>
+  <h1 class="cover-title">${this.esc(outline.title)}</h1>
+  <p class="cover-lead">Production visual design system tokens, verified WCAG AA contrast pairs, layout specs, and implementation tokens.</p>
+  <div class="cover-meta">Version ${version}.0 &nbsp;|&nbsp; Light and dark themes</div>
+  ${colorSystem ? colorSystem.swatchStripHtml : ''}
+</section>`
+        : `<h1>${this.esc(outline.title)}</h1>`;
+
+    return [
+      coverHtml,
+      ...outline.sections.map((s) => sectionHtmlById[s.id] ?? ''),
+    ].join('\n\n');
+  }
+
+  private applyForceBlocks(sections: DocumentOutlineSection[]): DocumentOutlineSection[] {
+    return sections.map((sec) => {
+      const text = `${sec.heading} ${sec.purpose ?? ''}`;
+      const blocks = [...sec.blocks];
+      for (const [re, block] of FORCE_BLOCK) {
+        if (re.test(text) && !blocks.includes(block)) {
+          blocks.unshift(block);
+        }
+      }
+      return { ...sec, blocks };
+    });
+  }
+
+  /**
+   * Incrementally revises an existing document artifact (text replacement, single-section
+   * rewrite/insert/delete/move, title update, global palette recompute, or slide update)
+   * while leaving untouched sections byte-for-byte identical.
+   */
+  async reviseDocument(params: {
+    currentSource: {
+      kind: 'document';
+      skillId?: string;
+      documentType: DocumentTypeHint;
+      postAction: SkillPostAction;
+      title: string;
+      theme?: string;
+      tokensCss?: string;
+      outline?: DocumentOutline;
+      colorSystem?: DerivedColorSystem | null;
+      sections?: Record<string, string>;
+      slidesJson?: string;
+      userQuery?: string;
+    };
+    currentVersion: number;
+    userQuery: string;
+    preferredPalette?: string;
+    onProgress?: (event: PipelineProgressEvent) => void;
+  }): Promise<{
+    content: string;
+    title: string;
+    outputType: 'html' | 'json';
+    postAction: SkillPostAction;
+    theme: 'formal' | 'clean' | 'compact';
+    tokensCss?: string;
+    sourceState: Record<string, unknown>;
+    changeSummary: string;
+  }> {
+    const src = params.currentSource;
+
+    // Presentation JSON incremental update
+    if (src.documentType === 'presentation' && src.slidesJson) {
+      params.onProgress?.({
+        stage: 'section',
+        done: 0,
+        total: 1,
+        message: 'Updating presentation slides...',
+      });
+      const res = await this.ollamaService.completeDetailed({
+        model: MODEL_ROLES.chat,
+        format: PRESENTATION_SCHEMA,
+        temperature: 0.2,
+        numCtx: 8192,
+        numPredict: 3000,
+        repeatPenalty: 1.05,
+        think: false,
+        priority: GpuPriority.INTERACTIVE,
+        timeoutMs: 120_000,
+        label: 'doc-revise-pptx',
+        messages: [
+          {
+            role: 'system',
+            content:
+              'Update ONLY the requested slides or title in the existing presentation JSON. Keep all untouched slides intact. Return ONLY valid JSON matching the schema.',
+          },
+          {
+            role: 'user',
+            content: `Existing presentation JSON:\n${src.slidesJson}\n\nRequested change: ${params.userQuery}`,
+          },
+        ],
+      });
+      const updatedJson = stripCodeFences(res.text);
+      let nextTitle = src.title;
+      try {
+        const parsed = JSON.parse(updatedJson) as { title?: string };
+        if (parsed.title) nextTitle = parsed.title;
+      } catch {
+        // Fallback to existing title
+      }
+      const nextSource = {
+        ...src,
+        title: nextTitle,
+        slidesJson: updatedJson,
+      };
+      return {
+        content: updatedJson,
+        title: nextTitle,
+        outputType: 'json',
+        postAction: 'render_pptx',
+        theme: 'clean',
+        sourceState: nextSource,
+        changeSummary: `Updated presentation: ${params.userQuery.slice(0, 80)}`,
+      };
+    }
+
+    const outline: DocumentOutline = structuredClone(
+      src.outline || {
+        title: src.title,
+        type: src.documentType,
+        sections: [],
+      },
+    );
+    const sections: Record<string, string> = { ...(src.sections || {}) };
+    let colorSystem = src.colorSystem ? structuredClone(src.colorSystem) : null;
+
+    params.onProgress?.({
+      stage: 'outline',
+      done: 0,
+      total: 1,
+      message: 'Planning targeted document edits...',
+    });
+
+    const outlineSummary = outline.sections
+      .map((s, idx) => `${idx + 1}. id="${s.id}" | heading="${s.heading}" | blocks=[${s.blocks.join(',')}]`)
+      .join('\n');
+
+    const editPlanRes = await this.ollamaService.completeDetailed({
+      model: MODEL_ROLES.chat,
+      format: DOCUMENT_EDIT_PLAN_SCHEMA,
+      temperature: 0.2,
+      numCtx: 8192,
+      numPredict: 1200,
+      repeatPenalty: 1.05,
+      think: false,
+      priority: GpuPriority.INTERACTIVE,
+      timeoutMs: 90_000,
+      label: 'doc-edit-plan',
+      messages: [
+        {
+          role: 'system',
+          content: [
+            'You plan minimal, surgical edits to an existing structured document.',
+            'Choose the smallest scope possible:',
+            '- "title": only changing the document/cover title (set newTitle, leave edits=[]).',
+            '- "global_palette": changing colors/theme/palette on a design spec (leave edits=[]).',
+            '- "text": wording/value change inside specific sectionIds using op="replace_text" (or "rewrite" if complex).',
+            '- "section": adding ("insert_after"), deleting ("delete"), moving ("move"), or rewriting ("rewrite") specific sections.',
+            '- "global_tone": changing writing style/tone/language across all sections.',
+            'Return ONLY valid JSON matching the schema. Keep sectionId values matching the outline exactly.',
+          ].join('\n'),
+        },
+        {
+          role: 'user',
+          content: `Document title: "${outline.title}" (type=${outline.type})\nOutline sections:\n${outlineSummary}\n\nRequested change: ${params.userQuery}`,
+        },
+      ],
+    });
+
+    let plan: DocumentEditPlan = {
+      scope: 'section',
+      changeSummary: params.userQuery.slice(0, 80),
+      edits: outline.sections[0]
+        ? [{ op: 'rewrite', sectionId: outline.sections[0].id, instruction: params.userQuery }]
+        : [],
+    };
+    try {
+      const parsed = JSON.parse(stripCodeFences(editPlanRes.text)) as Partial<DocumentEditPlan>;
+      if (parsed && parsed.scope) {
+        plan = {
+          scope: parsed.scope,
+          newTitle: parsed.newTitle,
+          changeSummary: parsed.changeSummary || params.userQuery.slice(0, 80),
+          edits: Array.isArray(parsed.edits) ? parsed.edits : [],
+        };
+      }
+    } catch {
+      // Fallback already set above
+    }
+
+    if (plan.newTitle?.trim()) {
+      outline.title = plan.newTitle.trim();
+    }
+
+    // Fast deterministic palette recompute without touching prose sections
+    if (plan.scope === 'global_palette' || (outline.type === 'design_spec' && /\b(colou?r|palette|theme|accent|blue|green|emerald|purple|red|orange)\b/i.test(params.userQuery) && plan.edits.length === 0)) {
+      const palRes = await this.ollamaService.completeDetailed({
+        model: MODEL_ROLES.chat,
+        format: PALETTE_HUES_SCHEMA,
+        temperature: 0.2,
+        numCtx: 4096,
+        numPredict: 400,
+        repeatPenalty: 1.05,
+        think: false,
+        priority: GpuPriority.INTERACTIVE,
+        timeoutMs: 60_000,
+        label: 'doc-revise-palette',
+        messages: [
+          {
+            role: 'system',
+            content: 'Generate updated light/dark hex colors (#RRGGBB) applying the user palette change. Return ONLY JSON.',
+          },
+          {
+            role: 'user',
+            content: `Document: ${outline.title}. Palette change request: ${params.userQuery}`,
+          },
+        ],
+      });
+      colorSystem = deriveColorSystem(this.parsePaletteInput(palRes.text));
+      for (const sec of outline.sections) {
+        if (/color|palette|contrast/i.test(sec.heading)) {
+          sections[sec.id] = `<section class="spec-section">
+  <h2>${this.esc(sec.heading)}</h2>
+  <h3>Color tokens</h3>
+  ${colorSystem.colorTokensTableHtml}
+  <h3>WCAG AA contrast verification</h3>
+  ${colorSystem.contrastTableHtml}
+</section>`;
+        } else if (/token|implementation/i.test(sec.heading)) {
+          sections[sec.id] = `<section class="spec-section">
+  <h2>${this.esc(sec.heading)}</h2>
+  <p>Production CSS custom properties using <code>light-dark()</code> derived from verified AA tokens:</p>
+  <pre class="code-block"><code>${this.esc(colorSystem.implementationTokensCss)}</code></pre>
+</section>`;
+        }
+      }
+    }
+
+    const typeHint = this.skillLoader.loadDocumentTypeHint(outline.type);
+    const blueprintHint =
+      outline.type === 'question_paper' ? this.buildCbseBlueprintHint(src.userQuery || params.userQuery) : '';
+
+    // Apply surgical section edits
+    const editsToApply: DocumentEditPlan['edits'] =
+      plan.scope === 'global_tone'
+        ? outline.sections.map((s) => ({
+            op: 'rewrite' as const,
+            sectionId: s.id,
+            instruction: params.userQuery,
+          }))
+        : plan.edits;
+
+    for (let i = 0; i < editsToApply.length; i++) {
+      const edit = editsToApply[i];
+      params.onProgress?.({
+        stage: 'section',
+        done: i,
+        total: Math.max(editsToApply.length, 1),
+        message: `Updating section "${edit.heading || edit.sectionId}"...`,
+      });
+
+      if (edit.op === 'delete') {
+        outline.sections = outline.sections.filter((s) => s.id !== edit.sectionId);
+        delete sections[edit.sectionId];
+        continue;
+      }
+
+      if (edit.op === 'move') {
+        const idx = outline.sections.findIndex((s) => s.id === edit.sectionId);
+        if (idx >= 0 && edit.afterSectionId) {
+          const [moved] = outline.sections.splice(idx, 1);
+          const targetIdx = outline.sections.findIndex((s) => s.id === edit.afterSectionId);
+          outline.sections.splice(targetIdx >= 0 ? targetIdx + 1 : outline.sections.length, 0, moved);
+        }
+        continue;
+      }
+
+      if (edit.op === 'replace_text') {
+        const existingHtml = sections[edit.sectionId];
+        if (existingHtml) {
+          const patched = applyUniqueTextEdit(existingHtml, edit.find, edit.replace);
+          if (patched !== null) {
+            sections[edit.sectionId] = patched;
+            continue;
+          }
+        }
+      }
+
+      if (edit.op === 'insert_after') {
+        const newId =
+          edit.sectionId && !sections[edit.sectionId]
+            ? edit.sectionId
+            : `sec-${Date.now().toString().slice(-5)}-${i}`;
+        const newSec: DocumentOutlineSection = this.applyForceBlocks([
+          {
+            id: newId,
+            heading: edit.heading || 'New Section',
+            purpose: edit.instruction || params.userQuery,
+            blocks: ['prose', 'list'],
+          },
+        ])[0];
+        const anchorIdx = edit.afterSectionId
+          ? outline.sections.findIndex((s) => s.id === edit.afterSectionId)
+          : outline.sections.length - 1;
+        outline.sections.splice(anchorIdx >= 0 ? anchorIdx + 1 : outline.sections.length, 0, newSec);
+        sections[newSec.id] = await this.generateOrRewriteSection(
+          outline,
+          newSec,
+          '',
+          edit.instruction || params.userQuery,
+          typeHint,
+          blueprintHint,
+          params.userQuery,
+        );
+        continue;
+      }
+
+      // Rewrite (including fallback when replace_text didn't match uniquely)
+      const targetSec = outline.sections.find((s) => s.id === edit.sectionId);
+      if (targetSec) {
+        if (edit.heading?.trim()) {
+          targetSec.heading = edit.heading.trim();
+        }
+        sections[targetSec.id] = await this.generateOrRewriteSection(
+          outline,
+          targetSec,
+          sections[targetSec.id] || '',
+          edit.instruction || params.userQuery,
+          typeHint,
+          blueprintHint,
+          params.userQuery,
+        );
+      }
+    }
+
+    const nextVersion = params.currentVersion + 1;
+    const assembledHtml = this.assembleDocumentHtml(outline, sections, colorSystem, nextVersion);
+    const resolvedTheme: 'formal' | 'clean' | 'compact' =
+      src.theme === 'formal' || src.theme === 'compact' ? src.theme : 'clean';
+
+    return {
+      content: assembledHtml,
+      title: outline.title,
+      outputType: 'html',
+      postAction: src.postAction || 'render_pdf',
+      theme: resolvedTheme,
+      tokensCss: colorSystem?.documentThemeCss ?? src.tokensCss,
+      sourceState: {
+        ...src,
+        title: outline.title,
+        theme: resolvedTheme,
+        tokensCss: colorSystem?.documentThemeCss ?? src.tokensCss,
+        outline,
+        colorSystem,
+        sections,
+      },
+      changeSummary: plan.changeSummary || `Updated document (v${nextVersion})`,
+    };
+  }
+
+  private async generateOrRewriteSection(
+    outline: DocumentOutline,
+    sec: DocumentOutlineSection,
+    currentHtml: string,
+    instruction: string,
+    typeHint: string,
+    blueprintHint: string,
+    userQuery: string,
+  ): Promise<string> {
+    if (sec.blocks.includes('wireframe') || (outline.type === 'design_spec' && /layout|wireframe|screen/i.test(sec.heading))) {
+      const wfRes = await this.ollamaService.completeDetailed({
+        model: MODEL_ROLES.chat,
+        format: WIREFRAME_SCHEMA,
+        temperature: 0.2,
+        numCtx: 8192,
+        numPredict: 1200,
+        repeatPenalty: 1.05,
+        think: false,
+        priority: GpuPriority.INTERACTIVE,
+        timeoutMs: 90_000,
+        label: `doc-wireframe-revise:${sec.id}`,
+        messages: [
+          {
+            role: 'system',
+            content:
+              'Return ONLY compact JSON for a UI wireframe matching the schema. Apply the requested revision cleanly with realistic labels.',
+          },
+          {
+            role: 'user',
+            content: `App: ${outline.title}\nSection: ${sec.heading}\nRevision request: ${instruction}`,
+          },
+        ],
+      });
+      const wfHtml = this.tryRenderWireframeFromJson(wfRes.text, outline.title);
+      return `<section class="spec-section">\n  <h2>${this.esc(sec.heading)}</h2>\n  ${wfHtml}\n</section>`;
+    }
+
+    const res = await this.ollamaService.completeDetailed({
+      model: MODEL_ROLES.chat,
+      temperature: 0.2,
+      numCtx: 8192,
+      numPredict: 3000,
+      repeatPenalty: 1.05,
+      think: false,
+      priority: GpuPriority.INTERACTIVE,
+      timeoutMs: 240_000,
+      label: `doc-section-revise:${sec.id}`,
+      messages: [
+        {
+          role: 'system',
+          content: this.buildDocumentSectionPrompt(outline, sec, typeHint, blueprintHint),
+        },
+        {
+          role: 'user',
+          content: currentHtml
+            ? `Existing section HTML:\n${currentHtml}\n\nApply ONLY this revision while keeping unaffected details intact: ${instruction}`
+            : `Write this section for "${outline.title}": ${instruction}`,
+        },
+      ],
+    });
+    const check = this.validateDocumentSection(res.text, res, userQuery, sec);
+    return check.cleanedHtml || currentHtml;
+  }
+
+  /**
+   * Incrementally revises an existing UI prototype artifact: changes ONLY edited/added screens,
+   * or updates navigation/appName by rebuilding the static shell without regenerating screens.
+   */
+  async reviseUiPrototype(params: {
+    currentSource: {
+      kind: 'ui';
+      skillId?: string;
+      appName: string;
+      plan: ScreenPlan;
+      tokensCss: string;
+      screens: Record<string, string>;
+      userQuery?: string;
+    };
+    userQuery: string;
+    onProgress?: (event: PipelineProgressEvent) => void;
+  }): Promise<{
+    content: string;
+    title: string;
+    tokensCss: string;
+    sourceState: Record<string, unknown>;
+    changeSummary: string;
+  }> {
+    const src = params.currentSource;
+    const plan: ScreenPlan = structuredClone(src.plan);
+    const screens: Record<string, string> = { ...(src.screens || {}) };
+    const rulesText = this.skillLoader.loadRules('ui_prototype', 1800);
+    const classList = UI_PROTOTYPE_CLASS_LIST.join(', ');
+
+    params.onProgress?.({
+      stage: 'plan',
+      done: 0,
+      total: 1,
+      message: 'Planning UI prototype changes...',
+    });
+
+    const screenListText = plan.screens
+      .map((s, idx) => `${idx + 1}. id="${s.id}" | title="${s.title}" | layout=${s.layout}`)
+      .join('\n');
+
+    const editPlanRes = await this.ollamaService.completeDetailed({
+      model: MODEL_ROLES.chat,
+      format: UI_EDIT_PLAN_SCHEMA,
+      temperature: 0.2,
+      numCtx: 8192,
+      numPredict: 1200,
+      repeatPenalty: 1.05,
+      think: false,
+      priority: GpuPriority.INTERACTIVE,
+      timeoutMs: 90_000,
+      label: 'ui-edit-plan',
+      messages: [
+        {
+          role: 'system',
+          content: [
+            'You plan minimal targeted revisions to an existing interactive HTML prototype.',
+            '- Use scope="navigation" if only switching navigation between sidebar / topbar / bottom-tabs (edits=[]).',
+            '- Use scope="app_name" if only renaming the app (edits=[]).',
+            '- Use scope="screen" with op="rewrite", "add", "delete", or "move" for specific screens.',
+            'Return ONLY valid JSON matching the schema.',
+          ].join('\n'),
+        },
+        {
+          role: 'user',
+          content: `App: "${plan.appName}" | navigation: ${plan.navigation}\nScreens:\n${screenListText}\n\nRequested change: ${params.userQuery}`,
+        },
+      ],
+    });
+
+    let uiPlan: UiEditPlan = {
+      scope: 'screen',
+      changeSummary: params.userQuery.slice(0, 80),
+      edits: plan.screens[0]
+        ? [{ op: 'rewrite', screenId: plan.screens[0].id, instruction: params.userQuery }]
+        : [],
+    };
+    try {
+      const parsed = JSON.parse(stripCodeFences(editPlanRes.text)) as Partial<UiEditPlan>;
+      if (parsed && parsed.scope) {
+        uiPlan = {
+          scope: parsed.scope,
+          appName: parsed.appName,
+          navigation: parsed.navigation,
+          changeSummary: parsed.changeSummary || params.userQuery.slice(0, 80),
+          edits: Array.isArray(parsed.edits) ? parsed.edits : [],
+        };
+      }
+    } catch {
+      // Keep fallback
+    }
+
+    if (uiPlan.appName?.trim()) {
+      plan.appName = uiPlan.appName.trim();
+    }
+    if (uiPlan.navigation && ALLOWED_NAVS.has(uiPlan.navigation)) {
+      plan.navigation = uiPlan.navigation;
+    }
+
+    for (let i = 0; i < uiPlan.edits.length; i++) {
+      const edit = uiPlan.edits[i];
+      params.onProgress?.({
+        stage: 'screen',
+        done: i,
+        total: Math.max(uiPlan.edits.length, 1),
+        message: `Updating screen "${edit.title || edit.screenId}"...`,
+      });
+
+      if (edit.op === 'delete') {
+        plan.screens = plan.screens.filter((s) => s.id !== edit.screenId);
+        delete screens[edit.screenId];
+        continue;
+      }
+
+      if (edit.op === 'add') {
+        const slug = String(edit.screenId || edit.title || `screen-${plan.screens.length + 1}`)
+          .toLowerCase()
+          .replace(/[^a-z0-9-]+/g, '-')
+          .replace(/^-|-$/g, '') || `screen-${plan.screens.length + 1}`;
+        const layout: ScreenLayoutType = ALLOWED_LAYOUTS.has(edit.layout as ScreenLayoutType)
+          ? (edit.layout as ScreenLayoutType)
+          : 'dashboard';
+        const newScreen: ScreenPlanItem = {
+          id: slug,
+          title: edit.title || edit.screenId || 'New Screen',
+          purpose: edit.instruction || edit.purpose || params.userQuery,
+          layout,
+          components: Array.isArray(edit.components) && edit.components.length > 0
+            ? edit.components
+            : ['header', 'cards', 'empty-state'],
+        };
+        plan.screens.push(newScreen);
+        screens[newScreen.id] = await this.generateOrReviseSingleUiScreen(
+          plan,
+          newScreen,
+          '',
+          edit.instruction || params.userQuery,
+          classList,
+          rulesText,
+        );
+        continue;
+      }
+
+      const target = plan.screens.find((s) => s.id === edit.screenId);
+      if (target) {
+        if (edit.title?.trim()) target.title = edit.title.trim();
+        if (edit.purpose?.trim()) target.purpose = edit.purpose.trim();
+        if (edit.layout && ALLOWED_LAYOUTS.has(edit.layout)) target.layout = edit.layout;
+        if (Array.isArray(edit.components) && edit.components.length > 0) {
+          target.components = edit.components;
+        }
+        screens[target.id] = await this.generateOrReviseSingleUiScreen(
+          plan,
+          target,
+          screens[target.id] || '',
+          edit.instruction || params.userQuery,
+          classList,
+          rulesText,
+        );
+      }
+    }
+
+    const assembledHtml = assembleUiPrototypeShell(plan, screens, src.tokensCss);
+    return {
+      content: assembledHtml,
+      title: plan.appName,
+      tokensCss: src.tokensCss,
+      sourceState: {
+        ...src,
+        appName: plan.appName,
+        plan,
+        screens,
+      },
+      changeSummary: uiPlan.changeSummary || 'Updated UI prototype',
+    };
+  }
+
+  private async generateOrReviseSingleUiScreen(
+    plan: ScreenPlan,
+    screen: ScreenPlanItem,
+    currentHtml: string,
+    instruction: string,
+    classList: string,
+    rulesText: string,
+  ): Promise<string> {
+    const layoutChunk = this.skillLoader.loadLayoutPattern('ui_prototype', screen.layout);
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const res = await this.ollamaService.completeDetailed({
+        model: MODEL_ROLES.coder,
+        temperature: attempt === 1 ? 0.2 : 0.1,
+        numCtx: 8192,
+        numPredict: 3000,
+        repeatPenalty: 1.0,
+        think: false,
+        priority: GpuPriority.INTERACTIVE,
+        timeoutMs: 240_000,
+        label: `ui-revise:${screen.id}:a${attempt}`,
+        messages: [
+          {
+            role: 'system',
+            content: this.buildScreenPrompt(screen, classList, layoutChunk, rulesText),
+          },
+          {
+            role: 'user',
+            content: currentHtml
+              ? `App: ${plan.appName} (navigation: ${plan.navigation}).\nCurrent screen HTML:\n${currentHtml}\n\nModify ONLY what is needed for: ${instruction}. Output the complete updated <section data-screen="${screen.id}" class="screen">...</section>.`
+              : `App: ${plan.appName} (navigation: ${plan.navigation}). Build this new screen for: ${instruction}`,
+          },
+        ],
+      });
+      const check = validateUiScreen(screen, res.text, res);
+      if (check.valid) return check.cleanedHtml;
+    }
+    return currentHtml;
+  }
+
   private buildDocumentSectionPrompt(
     outline: DocumentOutline,
     sec: DocumentOutlineSection,
@@ -874,10 +1631,13 @@ export class PipelineRunnerService {
     blueprintHint: string,
   ): string {
     return [
-      `Write ONLY one HTML section: <section class="spec-section"><h2>${sec.heading}</h2>...</section>.`,
+      `You write ONLY the section "${sec.heading}" of a ${outline.type} for "${outline.title}".`,
+      'Write the ACTUAL concrete content for this app/topic directly. NEVER explain how someone else could make it.',
+      'Do NOT mention or recommend external tools or software (Figma, Adobe XD, Sketch, Canva, Illustrator, InVision, Balsamiq).',
+      'Do NOT write "you can use", "consider using", "the following tools", or "tools such as".',
+      `Output ONLY one HTML section: <section class="spec-section"><h2>${sec.heading}</h2>...</section>.`,
       'No <!DOCTYPE>, no <html>, no <body>, no <style>, no <script>, no markdown code fences, and NO placeholder brackets like [Name] or TODO.',
       'Use only these HTML elements/classes: <section class="spec-section">, <h2>, <h3>, <p>, <ul>, <ol>, <ul class="checklist">, <table class="spec-table">, <div class="callout">, <pre class="code-block"><code>.',
-      `Document Title: ${outline.title} (Type: ${outline.type}).`,
       `Section Purpose: ${sec.purpose || sec.heading}. Requested blocks: ${sec.blocks.join(', ')}.`,
       typeHint,
       blueprintHint,
@@ -889,6 +1649,8 @@ export class PipelineRunnerService {
   private validateDocumentSection(
     rawHtml: string,
     completion: { outputCut: boolean; promptTruncated: boolean },
+    userQuery = '',
+    sec?: DocumentOutlineSection,
   ): { valid: boolean; cleanedHtml: string; reasons: string[] } {
     const reasons: string[] = [];
     if (completion.outputCut) reasons.push('output_cut');
@@ -898,6 +1660,10 @@ export class PipelineRunnerService {
     if (!/<[a-z]/i.test(cleanedHtml)) reasons.push('no_html_tags');
     if (cleanedHtml.length < 120) reasons.push(`length ${cleanedHtml.length} < 120`);
     if (PLACEHOLDER_REGEX.test(cleanedHtml)) reasons.push('placeholder_leaked');
+    if (isAdviceOutput(cleanedHtml, userQuery)) reasons.push('advice_instead_of_content');
+    if (sec?.blocks.includes('wireframe') && !/\bwf-(?:desktop|mobile)\b/.test(cleanedHtml)) {
+      reasons.push('missing_wireframe_markup');
+    }
 
     return {
       valid: reasons.length === 0,
@@ -1003,7 +1769,7 @@ export class PipelineRunnerService {
         return {
           title: String(parsed.title || userQuery.slice(0, 60)).trim(),
           type: parsed.type ?? fallbackType,
-          sections,
+          sections: this.applyForceBlocks(sections),
         };
       }
     } catch {
@@ -1012,11 +1778,11 @@ export class PipelineRunnerService {
     return {
       title: userQuery.slice(0, 60).trim() || 'Document',
       type: fallbackType,
-      sections: [
+      sections: this.applyForceBlocks([
         { id: 'summary', heading: 'Executive Summary', blocks: ['prose', 'list'] },
         { id: 'details', heading: 'Details & Structure', blocks: ['prose', 'table'] },
         { id: 'next-steps', heading: 'Recommendations', blocks: ['checklist'] },
-      ],
+      ]),
     };
   }
 

@@ -3,6 +3,7 @@ import { OllamaModelsService } from './ollama-models.service';
 import { OllamaEmbeddingsService } from './ollama-embeddings.service';
 import {
   OllamaVisionService,
+  type ImageEditAnalysis,
   type VisionCritiqueIssue,
 } from './ollama-vision.service';
 import { OllamaChatService } from './ollama-chat.service';
@@ -13,7 +14,7 @@ import type {
   StreamChatParams,
 } from './ollama.types';
 
-export type { VisionCritiqueIssue } from './ollama-vision.service';
+export type { ImageEditAnalysis, VisionCritiqueIssue, VisionMaskBox } from './ollama-vision.service';
 
 export type {
   CompleteParams,
@@ -56,6 +57,19 @@ export class OllamaService {
   /** Extracts text/tables from a base64 image via a vision-capable Ollama model. */
   extractTextFromImage(base64Image: string): Promise<string> {
     return this.visionService.extractTextFromImage(base64Image);
+  }
+
+  /** Describes the visual contents of an image for img2img prompt synthesis. */
+  describeImageForEdit(base64Image: string): Promise<string> {
+    return this.visionService.describeImageForEdit(base64Image);
+  }
+
+  /** Analyzes an image for editing and returns a description + target `0..1000` mask box. */
+  analyzeImageForEdit(
+    base64Image: string,
+    instruction: string,
+  ): Promise<ImageEditAnalysis | null> {
+    return this.visionService.analyzeImageForEdit(base64Image, instruction);
   }
 
   /** Critiques a UI screenshot PNG (base64) and returns structured visual defect issues. */

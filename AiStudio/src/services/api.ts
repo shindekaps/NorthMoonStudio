@@ -8,6 +8,7 @@ import type {
   ChatAttachment,
   GeneratedAttachment,
 } from "../types";
+import type { OllamaModel } from "./ollama";
 
 const API_BASE = "/api";
 
@@ -21,7 +22,7 @@ export const apiService = {
     }
   },
 
-  async getModels(): Promise<{ models: any[]; isConnected: boolean }> {
+  async getModels(): Promise<{ models: OllamaModel[]; isConnected: boolean }> {
     try {
       const res = await fetch(`${API_BASE}/models`);
       if (!res.ok) throw new Error("Failed to fetch models from backend");
@@ -45,6 +46,35 @@ export const apiService = {
       body: JSON.stringify(data),
     });
     if (!res.ok) throw new Error("Failed to create conversation");
+    return res.json();
+  },
+
+  async getArtifactVersions(artifactId: string): Promise<{
+    artifactId: string;
+    currentVersion: number;
+    versions: Array<{
+      id: string;
+      artifactId: string;
+      version: number;
+      parentVersion?: number;
+      changeSummary?: string;
+      createdAt: string;
+      isCurrent: boolean;
+    }>;
+  }> {
+    const res = await fetch(`${API_BASE}/artifacts/${encodeURIComponent(artifactId)}/versions`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+  },
+
+  async restoreArtifactVersion(artifactId: string, version: number): Promise<{
+    artifact: { id: string; name: string; size: number; currentVersion: number };
+  }> {
+    const res = await fetch(
+      `${API_BASE}/artifacts/${encodeURIComponent(artifactId)}/restore/${version}`,
+      { method: "POST" },
+    );
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.json();
   },
 
@@ -84,6 +114,8 @@ export const apiService = {
     systemPrompt,
     ragEnabled = true,
     imageGeneration = false,
+    activeArtifactId,
+    selectedDocumentIds,
     attachments,
     signal,
     onChunk,
@@ -91,6 +123,7 @@ export const apiService = {
     onCitations,
     onToolCall,
     onAttachment,
+    onDocumentsUpdated,
     onDone,
     onError,
   }: {
@@ -101,6 +134,8 @@ export const apiService = {
     systemPrompt?: string;
     ragEnabled?: boolean;
     imageGeneration?: boolean;
+    activeArtifactId?: string;
+    selectedDocumentIds?: string[];
     attachments?: ChatAttachment[];
     signal?: AbortSignal;
     onChunk: (delta: string) => void;
@@ -108,6 +143,7 @@ export const apiService = {
     onCitations?: (citations: Citation[]) => void;
     onToolCall?: (tool: ToolCall) => void;
     onAttachment?: (attachment: GeneratedAttachment) => void;
+    onDocumentsUpdated?: (documents: DocumentItem[]) => void;
     onDone: () => void;
     onError: (err: Error) => void;
   }) {
@@ -130,6 +166,10 @@ export const apiService = {
           systemPrompt,
           ragEnabled,
           ...(imageGeneration ? { imageGeneration: true } : {}),
+          ...(activeArtifactId ? { activeArtifactId } : {}),
+          ...(selectedDocumentIds && selectedDocumentIds.length > 0
+            ? { selectedDocumentIds }
+            : {}),
           ...(payloadAttachments && payloadAttachments.length > 0
             ? { attachments: payloadAttachments }
             : {}),
@@ -171,6 +211,8 @@ export const apiService = {
               onToolCall?.(event.tool);
             } else if (event.type === "attachment" && event.attachment) {
               onAttachment?.(event.attachment);
+            } else if (event.type === "documents_updated" && Array.isArray(event.documents)) {
+              onDocumentsUpdated?.(event.documents);
             } else if (event.type === "done") {
               onDone();
               return;
@@ -185,12 +227,12 @@ export const apiService = {
       }
 
       onDone();
-    } catch (err: any) {
-      if (err.name === "AbortError") {
+    } catch (err: unknown) {
+      if (err instanceof Error && err.name === "AbortError") {
         onDone();
         return;
       }
-      onError(err);
+      onError(err instanceof Error ? err : new Error(String(err)));
     }
   },
 
@@ -296,7 +338,7 @@ export const apiService = {
     return res.json();
   },
 
-  async createFeedback(data: any): Promise<FeedbackLogItem> {
+  async createFeedback(data: Record<string, unknown>): Promise<FeedbackLogItem> {
     const res = await fetch(`${API_BASE}/feedback`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

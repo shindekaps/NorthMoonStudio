@@ -22,6 +22,8 @@ export interface DocumentDto {
   pages: number;
   summary?: string;
   topics?: string[];
+  hasFile?: boolean;
+  fileUrl?: string;
 }
 
 /**

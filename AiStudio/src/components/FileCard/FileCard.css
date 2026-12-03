@@ -76,6 +76,15 @@
   flex-shrink: 0;
 }
 
+.file-card-version {
+  font: 600 10px var(--font-mono);
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--color-tide-soft);
+  color: var(--color-tide);
+  flex-shrink: 0;
+}
+
 .file-card-sub {
   font: 400 var(--text-xs) var(--font-sans);
   color: var(--color-muted);

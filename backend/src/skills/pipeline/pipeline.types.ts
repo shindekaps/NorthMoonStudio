@@ -79,6 +79,7 @@ export interface PipelineRunResult {
   promptTokens: number;
   outputTokens: number;
   durationMs: number;
+  sourceState?: Record<string, unknown>;
 }
 
 export const SCREEN_PLAN_SCHEMA: Record<string, unknown> = {
@@ -174,4 +175,152 @@ export const PRESENTATION_SCHEMA: Record<string, unknown> = {
     },
   },
   required: ['title', 'slides'],
+};
+
+export const WIREFRAME_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  properties: {
+    variant: { type: 'string', enum: ['sidebar', 'topnav'] },
+    brand: { type: 'string' },
+    primaryAction: { type: 'string' },
+    nav: { type: 'array', items: { type: 'string' } },
+    activeNav: { type: 'number' },
+    topbar: { type: 'array', items: { type: 'string' } },
+    cards: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          title: { type: 'string' },
+          text: { type: 'string' },
+        },
+        required: ['title', 'text'],
+      },
+    },
+    footer: { type: 'string' },
+    panel: {
+      type: 'object',
+      properties: {
+        title: { type: 'string' },
+        cards: { type: 'array', items: { type: 'string' } },
+      },
+      required: ['title', 'cards'],
+    },
+    mobile: {
+      type: 'object',
+      properties: {
+        title: { type: 'string' },
+        footer: { type: 'string' },
+      },
+      required: ['title', 'footer'],
+    },
+    modal: {
+      type: 'object',
+      properties: {
+        title: { type: 'string' },
+        body: { type: 'string' },
+        cancel: { type: 'string' },
+        confirm: { type: 'string' },
+      },
+      required: ['title', 'body', 'cancel', 'confirm'],
+    },
+  },
+  required: ['variant', 'brand', 'nav', 'cards'],
+};
+
+export interface DocumentEditOp {
+  op: 'rewrite' | 'insert_after' | 'delete' | 'move' | 'replace_text';
+  sectionId: string;
+  heading?: string;
+  afterSectionId?: string;
+  instruction?: string;
+  find?: string;
+  replace?: string;
+}
+
+export interface DocumentEditPlan {
+  scope: 'text' | 'section' | 'global_palette' | 'global_tone' | 'title';
+  newTitle?: string;
+  changeSummary: string;
+  edits: DocumentEditOp[];
+}
+
+export const DOCUMENT_EDIT_PLAN_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  properties: {
+    scope: {
+      type: 'string',
+      enum: ['text', 'section', 'global_palette', 'global_tone', 'title'],
+    },
+    newTitle: { type: 'string' },
+    changeSummary: { type: 'string' },
+    edits: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          op: {
+            type: 'string',
+            enum: ['rewrite', 'insert_after', 'delete', 'move', 'replace_text'],
+          },
+          sectionId: { type: 'string' },
+          heading: { type: 'string' },
+          afterSectionId: { type: 'string' },
+          instruction: { type: 'string' },
+          find: { type: 'string' },
+          replace: { type: 'string' },
+        },
+        required: ['op', 'sectionId'],
+      },
+    },
+  },
+  required: ['scope', 'changeSummary', 'edits'],
+};
+
+export interface UiEditOp {
+  op: 'rewrite' | 'add' | 'delete' | 'move';
+  screenId: string;
+  title?: string;
+  purpose?: string;
+  layout?: ScreenLayoutType;
+  components?: string[];
+  instruction?: string;
+}
+
+export interface UiEditPlan {
+  scope: 'screen' | 'navigation' | 'app_name';
+  appName?: string;
+  navigation?: NavigationStyle;
+  changeSummary: string;
+  edits: UiEditOp[];
+}
+
+export const UI_EDIT_PLAN_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  properties: {
+    scope: { type: 'string', enum: ['screen', 'navigation', 'app_name'] },
+    appName: { type: 'string' },
+    navigation: { type: 'string', enum: ['sidebar', 'topbar', 'bottom-tabs'] },
+    changeSummary: { type: 'string' },
+    edits: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          op: { type: 'string', enum: ['rewrite', 'add', 'delete', 'move'] },
+          screenId: { type: 'string' },
+          title: { type: 'string' },
+          purpose: { type: 'string' },
+          layout: {
+            type: 'string',
+            enum: ['dashboard', 'list-detail', 'form', 'table', 'empty-state', 'settings'],
+          },
+          components: { type: 'array', items: { type: 'string' } },
+          instruction: { type: 'string' },
+        },
+        required: ['op', 'screenId'],
+      },
+    },
+  },
+  required: ['scope', 'changeSummary', 'edits'],
 };

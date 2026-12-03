@@ -74,4 +74,38 @@ describe('ArtifactsService & ArtifactsController', () => {
     expect(updated.messageId).toBe('msg-1');
     expect(updated.openedAt).toBeTruthy();
   });
+
+  it('tracks artifact versions, active conversation pointer, and restores prior versions', () => {
+    db.prepare(
+      `INSERT INTO conversations (id, title, category, model, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    ).run('conv-rev', 'Rev test', 'Today', 'qwen3:14b', '2026-01-01', '2026-01-01');
+
+    const v1 = service.saveArtifact({
+      conversationId: 'conv-rev',
+      kind: 'html',
+      name: 'app.html',
+      title: 'Habit App',
+      mime: 'text/html; charset=utf-8',
+      buffer: Buffer.from('<section data-screen="home">V1</section>'),
+      sourceJson: { kind: 'ui', screens: { home: 'v1' } },
+      changeSummary: 'Initial v1',
+    });
+    expect(v1.currentVersion).toBe(1);
+    expect(service.getActiveArtifact('conv-rev')?.id).toBe(v1.id);
+
+    const v2 = service.saveRevision({
+      artifactId: v1.id,
+      buffer: Buffer.from('<section data-screen="home">V2</section>'),
+      sourceJson: { kind: 'ui', screens: { home: 'v2' } },
+      changeSummary: 'Updated home copy',
+    });
+    expect(v2.currentVersion).toBe(2);
+    expect(service.readHtml(v1.id)).toContain('V2');
+    expect(service.listVersions(v1.id)).toHaveLength(2);
+
+    const restored = controller.restoreVersion(v1.id, '1');
+    expect(restored.artifact.currentVersion).toBe(1);
+    expect(service.readHtml(v1.id)).toContain('V1');
+  });
 });

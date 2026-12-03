@@ -167,6 +167,39 @@ export class ConversationsService {
     );
   }
 
+  /**
+   * Updates an existing attachment (matching `id`) across saved messages in a conversation
+   * so FileCards reflect the latest version (`v2`, `v3`) and size after revisions.
+   */
+  updateMessageAttachment(convId: string, updated: GeneratedAttachmentDto): void {
+    const db = this.databaseService.getDb();
+    const rows = db
+      .prepare('SELECT id, attachments FROM messages WHERE conversation_id = ? AND attachments IS NOT NULL')
+      .all(convId) as Array<{ id: string; attachments: string }>;
+
+    for (const row of rows) {
+      try {
+        const list = JSON.parse(row.attachments) as Array<StoredAttachmentMeta | GeneratedAttachmentDto>;
+        let changed = false;
+        const nextList = list.map((item) => {
+          if (item.id === updated.id) {
+            changed = true;
+            return { ...item, ...updated };
+          }
+          return item;
+        });
+        if (changed) {
+          db.prepare('UPDATE messages SET attachments = ? WHERE id = ?').run(
+            JSON.stringify(nextList),
+            row.id,
+          );
+        }
+      } catch {
+        // Ignore malformed JSON rows
+      }
+    }
+  }
+
   /** Returns ordered `{ role, content }` turns for a conversation. */
   getMessageHistory(convId: string): Array<{ role: string; content: string }> {
     const db = this.databaseService.getDb();

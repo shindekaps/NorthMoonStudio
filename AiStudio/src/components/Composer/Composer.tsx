@@ -8,17 +8,20 @@ import {
   Image as ImageIcon,
   FileCode,
   Sparkles,
+  Database,
+  Check,
 } from "lucide-react";
-import type { ChatAttachment } from "../../types";
+import type { ChatAttachment, DocumentItem } from "../../types";
 import "./Composer.css";
 
 export interface ComposerProps {
   isStreaming?: boolean;
   placeholder?: string;
+  documents?: DocumentItem[];
   onSend?: (
     text: string,
     attachments?: ChatAttachment[],
-    options?: { imageGeneration?: boolean },
+    options?: { imageGeneration?: boolean; selectedDocumentIds?: string[] },
   ) => void;
   onStop?: () => void;
   disabled?: boolean;
@@ -55,12 +58,14 @@ function readFileAsAttachment(file: File): Promise<ChatAttachment> {
 export const Composer: React.FC<ComposerProps> = ({
   isStreaming = false,
   placeholder = "Ask, attach a PDF, image, or code file...",
+  documents = [],
   onSend,
   onStop,
   disabled = false,
 }) => {
   const [value, setValue] = useState("");
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const [selectedDocIds, setSelectedDocIds] = useState<string[]>([]);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [isAttachMenuOpen, setIsAttachMenuOpen] = useState(false);
   const [imageMode, setImageMode] = useState(false);
@@ -125,17 +130,33 @@ export const Composer: React.FC<ComposerProps> = ({
     setAttachments((prev) => prev.filter((a) => a.id !== id));
   };
 
+  const toggleSelectedDoc = (docId: string) => {
+    setSelectedDocIds((prev) =>
+      prev.includes(docId) ? prev.filter((id) => id !== docId) : [...prev, docId],
+    );
+  };
+
+  const indexedDocs = documents.filter((d) => d.status === "indexed");
+  const selectedDocs = indexedDocs.filter((d) => selectedDocIds.includes(d.id));
+
   const triggerSend = () => {
     const hasText = Boolean(value.trim());
     const hasAtts = attachments.length > 0;
-    if (!hasText && !hasAtts) return;
+    const hasSelectedDocs = selectedDocs.length > 0;
+    if (!hasText && !hasAtts && !hasSelectedDocs) return;
 
-    const textToSend = hasText ? value : "Please analyze the attached file(s).";
+    const textToSend = hasText
+      ? value
+      : hasSelectedDocs && !hasAtts
+        ? `Answer using the selected knowledge base document(s): ${selectedDocs.map((d) => d.name).join(", ")}.`
+        : "Please analyze the attached file(s).";
     onSend?.(textToSend, hasAtts ? attachments : undefined, {
       imageGeneration: imageMode,
+      ...(hasSelectedDocs ? { selectedDocumentIds: selectedDocs.map((d) => d.id) } : {}),
     });
     setValue("");
     setAttachments([]);
+    setSelectedDocIds([]);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -170,7 +191,7 @@ export const Composer: React.FC<ComposerProps> = ({
     }
   };
 
-  const canSend = Boolean(value.trim() || attachments.length > 0);
+  const canSend = Boolean(value.trim() || attachments.length > 0 || selectedDocs.length > 0);
 
   return (
     <div
@@ -207,7 +228,7 @@ export const Composer: React.FC<ComposerProps> = ({
             </button>
           </div>
         )}
-        {attachments.length > 0 && (
+        {(attachments.length > 0 || selectedDocs.length > 0) && (
           <div className="composer-attachments-bar">
             {attachments.map((att) => (
               <div key={att.id} className="composer-att-chip">
@@ -224,6 +245,24 @@ export const Composer: React.FC<ComposerProps> = ({
                   className="composer-att-remove"
                   onClick={() => handleRemoveAttachment(att.id)}
                   aria-label={`Remove ${att.name}`}
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            ))}
+            {selectedDocs.map((doc) => (
+              <div
+                key={doc.id}
+                className="composer-att-chip kb"
+                title={`Using saved KB file (${doc.pages} pages)`}
+              >
+                <Database size={13} className="composer-att-icon" />
+                <span className="composer-att-name">{doc.name}</span>
+                <button
+                  type="button"
+                  className="composer-att-remove"
+                  onClick={() => toggleSelectedDoc(doc.id)}
+                  aria-label={`Remove ${doc.name}`}
                 >
                   <X size={12} />
                 </button>
@@ -263,6 +302,42 @@ export const Composer: React.FC<ComposerProps> = ({
                   <FileCode size={15} className="menu-item-icon" />
                   <span>Code / Text / CSV</span>
                 </button>
+                {indexedDocs.length > 0 && (
+                  <>
+                    <div className="composer-attach-menu-divider" />
+                    <div className="composer-attach-menu-section">
+                      <Database size={12} />
+                      <span>From Knowledge Base</span>
+                    </div>
+                    <div className="composer-attach-kb-list">
+                      {indexedDocs.map((doc) => {
+                        const isPicked = selectedDocIds.includes(doc.id);
+                        return (
+                          <button
+                            key={doc.id}
+                            type="button"
+                            role="menuitemcheckbox"
+                            aria-checked={isPicked}
+                            className={`composer-attach-menu-item kb ${isPicked ? "selected" : ""}`}
+                            onClick={() => {
+                              toggleSelectedDoc(doc.id);
+                              setIsAttachMenuOpen(false);
+                            }}
+                            title={`Use ${doc.name} (${doc.pages} pages)`}
+                          >
+                            {isPicked ? (
+                              <Check size={14} className="menu-item-icon" />
+                            ) : (
+                              <FileText size={14} className="menu-item-icon" />
+                            )}
+                            <span className="kb-doc-name">{doc.name}</span>
+                            <span className="kb-doc-meta">{doc.pages}p</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
               </div>
             )}
 

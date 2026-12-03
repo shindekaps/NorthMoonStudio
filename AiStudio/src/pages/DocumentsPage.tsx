@@ -7,9 +7,11 @@ import type { DocumentItem, Citation } from "../types";
 import { getCitationAccuracy, ragService } from "../services/rag";
 import { storageService } from "../services/storage";
 import { apiService } from "../services/api";
+import { triggerSafeDownload } from "../utils/download";
 import {
   FileText,
   Trash2,
+  Download,
   Layers,
   Database,
   Sparkles,
@@ -447,6 +449,17 @@ export const DocumentsPage: React.FC<DocumentsPageProps> = ({
                   />
                 </div>
                 <div className="col-actions">
+                  {doc.fileUrl && (
+                    <Button
+                      variant="quiet"
+                      size="sm"
+                      onClick={() => void triggerSafeDownload(`${doc.fileUrl}?download=1`, doc.name)}
+                      aria-label={`Download ${doc.name}`}
+                      title="Download saved PDF"
+                    >
+                      <Download size={14} />
+                    </Button>
+                  )}
                   <Button
                     variant="quiet"
                     size="sm"

@@ -166,3 +166,39 @@ ${html}
 </body>
 </html>`;
 }
+
+export type RevisionIntentTriState = 'revise' | 'new' | 'unsure';
+export type ResolvedRevisionIntent = 'revise' | 'new';
+
+const EXPLICIT_NEW_ARTIFACT =
+  /\b(new\s+(?:document|doc|report|pdf|docx|presentation|slides|prototype|app|ui|design|screen|image|picture)|from\s+scratch|start\s+over|brand\s+new|create\s+another|different\s+(?:document|app|prototype|design|topic))\b/i;
+
+const REVISION_VERBS =
+  /\b(change|update|modify|edit|revise|fix|improve|adjust|tweak|refine|shorten|expand|lengthen|add|remove|delete|drop|replace|rename|move|reorder|switch|make\s+(?:it|the|this))\b/i;
+
+const REVISION_TARGETS =
+  /\b(title|cover|heading|section|screen|tab|sidebar|topbar|navbar|bottom\s*tabs?|navigation|footer|header|table|card|button|modal|chart|colou?r|palette|theme|font|tone|formal|casual|shorter|longer|slide|version|current|above|this|that)\b/i;
+
+/**
+ * Deterministic check (Section 16.2) deciding before `wantsDocument()` whether the
+ * user wants to revise an active artifact or start a new one.
+ */
+export function classifyRevisionIntent(
+  msg: string,
+  hasActiveArtifact: boolean,
+): RevisionIntentTriState {
+  if (!hasActiveArtifact) return 'new';
+  const trimmed = (msg || '').trim();
+  if (!trimmed) return 'new';
+
+  if (EXPLICIT_NEW_ARTIFACT.test(trimmed)) {
+    return 'new';
+  }
+  if (QUESTION_LEAD.test(trimmed) && !REVISION_VERBS.test(trimmed)) {
+    return 'new';
+  }
+  if (REVISION_VERBS.test(trimmed) && (REVISION_TARGETS.test(trimmed) || trimmed.split(/\s+/).length <= 14)) {
+    return 'revise';
+  }
+  return 'unsure';
+}

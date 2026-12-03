@@ -8,6 +8,7 @@ import { SourcesPanel } from "../SourcesPanel/SourcesPanel";
 import type {
   ChatAttachment,
   Conversation,
+  DocumentItem,
   GeneratedAttachment,
   SourceItem,
 } from "../../types";
@@ -19,6 +20,7 @@ export interface ChatWorkbenchProps {
   conversations: Conversation[];
   activeConversation: Conversation;
   activeConversationId: string;
+  documents?: DocumentItem[];
   activeSources: SourceItem[];
   isStreaming: boolean;
   ragEnabled: boolean;
@@ -37,7 +39,12 @@ export interface ChatWorkbenchProps {
   onCloseSources: () => void;
   onOpenArtifact: (attachment: GeneratedAttachment) => void;
   onCloseArtifact: () => void;
-  onSendMessage: (text: string, attachments?: ChatAttachment[]) => void;
+  onArtifactChange?: (attachment: GeneratedAttachment) => void;
+  onSendMessage: (
+    text: string,
+    attachments?: ChatAttachment[],
+    options?: { imageGeneration?: boolean; selectedDocumentIds?: string[] },
+  ) => void;
   onStopStreaming: () => void;
   onRegenerate: () => void;
   onFeedback: (messageId: string, ratingType: "good" | "needs_work") => void;
@@ -51,6 +58,7 @@ export function ChatWorkbench({
   conversations,
   activeConversation,
   activeConversationId,
+  documents = [],
   activeSources,
   isStreaming,
   ragEnabled,
@@ -69,6 +77,7 @@ export function ChatWorkbench({
   onCloseSources,
   onOpenArtifact,
   onCloseArtifact,
+  onArtifactChange,
   onSendMessage,
   onStopStreaming,
   onRegenerate,
@@ -127,6 +136,7 @@ export function ChatWorkbench({
           <div className="composer-measure-wrap">
             <Composer
               isStreaming={isStreaming}
+              documents={documents}
               placeholder={
                 ragEnabled
                   ? "Ask anything (grounded in your knowledge base)..."
@@ -144,6 +154,7 @@ export function ChatWorkbench({
           key={activeArtifact.id}
           attachment={activeArtifact}
           onClose={onCloseArtifact}
+          onVersionRestored={onArtifactChange}
         />
       ) : (
         <SourcesPanel

@@ -13,13 +13,15 @@ import {
   Tablet,
   X,
 } from "lucide-react";
-import type { GeneratedAttachment } from "../../types";
+import type { ArtifactVersionInfo, GeneratedAttachment } from "../../types";
+import { apiService } from "../../services/api";
 import { triggerSafeDownload } from "../../utils/download";
 import "./SidePanel.css";
 
 export interface SidePanelProps {
   attachment: GeneratedAttachment | null;
   onClose: () => void;
+  onVersionRestored?: (attachment: GeneratedAttachment) => void;
 }
 
 type DeviceWidth = "100%" | "768px" | "390px";
@@ -29,45 +31,108 @@ type PanelTab = "preview" | "code";
  * Reusable right-hand preview panel for HTML prototypes (`<iframe sandbox="allow-scripts">`),
  * compiled PDFs, and DOCX/PPTX download cards (Section 13.5).
  */
-export const SidePanel: React.FC<SidePanelProps> = ({ attachment, onClose }) => {
+export const SidePanel: React.FC<SidePanelProps> = ({
+  attachment,
+  onClose,
+  onVersionRestored,
+}) => {
   const [activeTab, setActiveTab] = useState<PanelTab>("preview");
   const [deviceWidth, setDeviceWidth] = useState<DeviceWidth>("100%");
   const [reloadNonce, setReloadNonce] = useState(0);
-  const [codeState, setCodeState] = useState<{ id: string; code: string } | null>(null);
+  const [codeState, setCodeState] = useState<{ id: string; version: number; code: string } | null>(
+    null,
+  );
+  const [versionsState, setVersionsState] = useState<{
+    id: string;
+    versions: ArtifactVersionInfo[];
+  } | null>(null);
+  const [isRestoring, setIsRestoring] = useState(false);
   const [copied, setCopied] = useState(false);
 
+  const attachmentId = attachment?.id;
+  const attachmentVersion = attachment?.version ?? 1;
+
   useEffect(() => {
-    if (attachment?.id) {
-      void fetch(`/api/artifacts/${attachment.id}/open`, { method: "POST" }).catch(() => {});
-    }
-  }, [attachment?.id]);
+    if (!attachmentId) return;
+    let cancelled = false;
+    void fetch(`/api/artifacts/${attachmentId}/open`, { method: "POST" }).catch(() => {});
+    apiService
+      .getArtifactVersions(attachmentId)
+      .then((res) => {
+        if (!cancelled && Array.isArray(res?.versions)) {
+          setVersionsState({ id: attachmentId, versions: res.versions });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [attachmentId, attachmentVersion]);
 
   if (!attachment) return null;
 
   const isHtml = attachment.kind === "html";
   const isPdf = attachment.kind === "pdf";
-  const codeText = codeState?.id === attachment.id ? codeState.code : "";
-  const loadingCode = isHtml && activeTab === "code" && codeState?.id !== attachment.id;
+  const isImage = attachment.kind === "image";
+  const currentVersion = attachment.version ?? 1;
+  const versions = versionsState?.id === attachment.id ? versionsState.versions : [];
+  const codeText =
+    codeState?.id === attachment.id && codeState.version === currentVersion
+      ? codeState.code
+      : "";
+  const loadingCode =
+    isHtml &&
+    activeTab === "code" &&
+    (codeState?.id !== attachment.id || codeState.version !== currentVersion);
   const previewSrc =
     attachment.previewUrl || `/api/artifacts/${attachment.id}/preview`;
   const downloadHref =
     attachment.url || `/api/artifacts/${attachment.id}/download`;
   const separator = previewSrc.includes("?") ? "&" : "?";
-  const frameSrc = `${previewSrc}${separator}v=${reloadNonce}`;
+  const frameSrc = `${previewSrc}${separator}r=${currentVersion}-${reloadNonce}`;
+
+  const handleRestoreVersion = async (targetVersion: number) => {
+    if (isRestoring || targetVersion === currentVersion) return;
+    setIsRestoring(true);
+    try {
+      const res = await apiService.restoreArtifactVersion(attachment.id, targetVersion);
+      const restoredVer = res.artifact.currentVersion;
+      const updatedVersions = await apiService.getArtifactVersions(attachment.id);
+      setVersionsState({ id: attachment.id, versions: updatedVersions.versions });
+      setReloadNonce((n) => n + 1);
+      onVersionRestored?.({
+        ...attachment,
+        name: res.artifact.name || attachment.name,
+        size: res.artifact.size ?? attachment.size,
+        version: restoredVer,
+        previewUrl: `/api/artifacts/${attachment.id}/preview?v=${restoredVer}`,
+        ...(isHtml ? { codeUrl: `/api/artifacts/${attachment.id}/code?v=${restoredVer}` } : {}),
+      });
+    } catch {
+      // Non-fatal
+    } finally {
+      setIsRestoring(false);
+    }
+  };
 
   const handleSelectTab = async (tab: PanelTab) => {
     setActiveTab(tab);
-    if (tab === "code" && isHtml && codeState?.id !== attachment.id) {
+    if (
+      tab === "code" &&
+      isHtml &&
+      (codeState?.id !== attachment.id || codeState.version !== currentVersion)
+    ) {
       const codeUrl = attachment.codeUrl || `/api/artifacts/${attachment.id}/code`;
       try {
         const res = await fetch(codeUrl);
         const data = res.ok ? await res.json() : null;
         setCodeState({
           id: attachment.id,
+          version: currentVersion,
           code: data && typeof data.code === "string" ? data.code : "",
         });
       } catch {
-        setCodeState({ id: attachment.id, code: "" });
+        setCodeState({ id: attachment.id, version: currentVersion, code: "" });
       }
     }
   };
@@ -81,7 +146,7 @@ export const SidePanel: React.FC<SidePanelProps> = ({ attachment, onClose }) => 
         if (res.ok) {
           const data = await res.json();
           text = data.code || "";
-          setCodeState({ id: attachment.id, code: text });
+          setCodeState({ id: attachment.id, version: currentVersion, code: text });
         }
       } catch {
         // Non-fatal
@@ -98,6 +163,25 @@ export const SidePanel: React.FC<SidePanelProps> = ({ attachment, onClose }) => 
       <div className="side-preview-header">
         <div className="side-preview-title-group">
           <span className="side-preview-badge">{attachment.kind.toUpperCase()}</span>
+          {versions.length > 1 ? (
+            <select
+              className="side-version-select"
+              value={currentVersion}
+              disabled={isRestoring}
+              onChange={(e) => void handleRestoreVersion(Number(e.target.value))}
+              title="Switch artifact version"
+              aria-label="Artifact version"
+            >
+              {versions.map((v) => (
+                <option key={v.id} value={v.version}>
+                  v{v.version}
+                  {v.changeSummary ? ` — ${v.changeSummary.slice(0, 28)}` : ""}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <span className="side-preview-version">v{currentVersion}</span>
+          )}
           <h2 className="side-preview-title" title={attachment.name}>
             {attachment.name}
           </h2>
@@ -228,7 +312,7 @@ export const SidePanel: React.FC<SidePanelProps> = ({ attachment, onClose }) => 
         {isHtml && activeTab === "preview" ? (
           <div className="side-preview-frame-wrap">
             <iframe
-              key={`${attachment.id}-${reloadNonce}`}
+              key={`${attachment.id}-${currentVersion}-${reloadNonce}`}
               src={frameSrc}
               sandbox="allow-scripts"
               title={attachment.name}
@@ -242,11 +326,20 @@ export const SidePanel: React.FC<SidePanelProps> = ({ attachment, onClose }) => 
           </pre>
         ) : isPdf ? (
           <iframe
-            key={`${attachment.id}-${reloadNonce}`}
+            key={`${attachment.id}-${currentVersion}-${reloadNonce}`}
             src={frameSrc}
             title={attachment.name}
             className="side-preview-pdf"
           />
+        ) : isImage ? (
+          <div className="side-preview-image-wrap">
+            <img
+              key={`${attachment.id}-${currentVersion}-${reloadNonce}`}
+              src={frameSrc}
+              alt={attachment.name}
+              className="side-preview-image"
+            />
+          </div>
         ) : (
           <div className="side-preview-download-card">
             <div className="side-download-icon">

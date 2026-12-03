@@ -1,5 +1,13 @@
 import React from "react";
-import { FileCode2, FileText, FileSpreadsheet, Presentation, Loader2, ExternalLink } from "lucide-react";
+import {
+  FileCode2,
+  FileText,
+  FileSpreadsheet,
+  Image as ImageIcon,
+  Presentation,
+  Loader2,
+  ExternalLink,
+} from "lucide-react";
 import type { GeneratedAttachment } from "../../types";
 import "./FileCard.css";
 
@@ -24,6 +32,8 @@ function KindIcon({ kind }: { kind: GeneratedAttachment["kind"] }) {
       return <Presentation size={18} />;
     case "docx":
       return <FileSpreadsheet size={18} />;
+    case "image":
+      return <ImageIcon size={18} />;
     default:
       return <FileText size={18} />;
   }
@@ -60,6 +70,11 @@ export const FileCard: React.FC<FileCardProps> = ({
       <div className="file-card-meta">
         <div className="file-card-title-row">
           <span className="file-card-name">{attachment.name}</span>
+          {typeof attachment.version === "number" && attachment.version >= 1 && (
+            <span className="file-card-version" title={attachment.changeSummary || undefined}>
+              v{attachment.version}
+            </span>
+          )}
           <span className="file-card-kind">{attachment.kind.toUpperCase()}</span>
         </div>
 
@@ -78,7 +93,12 @@ export const FileCard: React.FC<FileCardProps> = ({
           <div className="file-card-sub">
             {isFailed
               ? "Generation failed"
-              : [formatSize(attachment.size), "Click to preview"].filter(Boolean).join(" · ")}
+              : [
+                  formatSize(attachment.size),
+                  attachment.changeSummary || "Click to preview",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
           </div>
         )}
       </div>

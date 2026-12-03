@@ -132,7 +132,7 @@ sequenceDiagram
 | :--- | :--- | :--- | :--- | :--- |
 | `AppModule` | `AppController` | `/` | `GET /` (sample/health) | `AppService` |
 | `ChatModule` | `ChatController` | `/api` | `GET /models`, `GET /conversations`, `POST /conversations`, `GET /conversations/:id`, `PATCH /conversations/:id`, `DELETE /conversations/:id`, `POST /chat/stream` | `ChatService`, `OllamaService` |
-| `DocumentsModule` | `DocumentsController`, `ArtifactsController` | `/api/documents`, `/api/artifacts` | `GET /`, `GET /stats`, `POST /text`, `POST /upload`, `DELETE /:id`, `POST /search`, `GET /:id/preview`, `GET /:id/code`, `GET /:id/download`, `POST /:id/open` | `DocumentsService`, `VectorStoreService`, `ArtifactsService` |
+| `DocumentsModule` | `DocumentsController`, `ArtifactsController` | `/api/documents`, `/api/artifacts` | `GET /`, `GET /stats`, `GET /:id/file`, `POST /text`, `POST /upload`, `DELETE /:id`, `POST /search`, `GET /:id/preview`, `GET /:id/code`, `GET /:id/download`, `GET /:id/versions`, `POST /:id/restore/:version`, `POST /:id/open` | `DocumentsService`, `VectorStoreService`, `ArtifactsService` |
 | `MemoryModule` | `MemoryController` | `/api/memory` | `GET /`, `POST /`, `PATCH /:id/toggle`, `DELETE /:id`, `GET /preferences`, `POST /preferences` | `MemoryService` |
 | `FeedbackModule` | `FeedbackController` | `/api/feedback` | `GET /`, `GET /weak-skills`, `POST /`, `PATCH /:id/approve`, `PATCH /:id/sensitive`, `GET /export` | `FeedbackService` |
 | `ToolsModule` | `ToolsController` | `/api/tools` | `POST /execute` (`calculator`, `document_search`, `write_file`, `generate_pdf`, `write_code`, `generate_image`), `GET /image/:filename` | `ToolsService`, `ImageGenerationService` |
@@ -144,14 +144,15 @@ sequenceDiagram
 ## 4. Storage & File Inventory
 
 ### SQLite (`data/myai.db`, WAL mode)
-- `conversations` — conversation metadata (`id`, `title`, `category`, `model`, `created_at`, `updated_at`)
+- `conversations` — conversation metadata (`id`, `title`, `category`, `model`, `active_artifact_id`, `created_at`, `updated_at`)
 - `messages` — chat messages (`id`, `conversation_id`, `role`, `content`, `timestamp`, `attachments`, `citations`, `tool_calls`, `feedback`)
-- `documents` — uploaded/indexed document metadata & KB manifest cards (`id`, `name`, `size`, `upload_date`, `status`, `pages`, `summary`, `topics`)
+- `documents` — uploaded/indexed document metadata & KB manifest cards (`id`, `name`, `size`, `upload_date`, `status`, `pages`, `summary`, `topics`, `file_path`)
 - `memory_rules` — persistent user memory rules (`id`, `rule`, `created_at`, `enabled`)
 - `ui_preferences` — remembered UI navigation style & palette preferences (`key`, `value`, `updated_at`)
 - `feedback` — message ratings, fine-tuning review flags, `skill_id`, and `injected_chunks`
 - `pipeline_runs` — multi-step pipeline telemetry (`id`, `conversation_id`, `skill_id`, `document_type`, `plan_json`, `units_json`, `status`, `retries`, `prompt_tokens`, `output_tokens`, `duration_ms`, `created_at`)
-- `artifacts` — generated artifact files & preview metadata (`id`, `conversation_id`, `message_id`, `kind`, `name`, `path`, `mime`, `size`, `status`, `opened_at`, `created_at`)
+- `artifacts` — generated artifact files & preview metadata (`id`, `conversation_id`, `message_id`, `kind`, `name`, `title`, `path`, `mime`, `size`, `status`, `current_version`, `opened_at`, `created_at`)
+- `artifact_versions` — versioned structured `source_json` snapshots (`id`, `artifact_id`, `version`, `parent_version`, `source_json`, `rendered_path`, `change_summary`, `created_at`)
 
 ### LanceDB (`data/lancedb`)
 - `document_chunks` — CPU-embedded vector chunks (`bge-m3` 1024-dim / configurable `EMBED_MODEL`; `id`, `documentId`, `documentName`, `page`, `text`, `vector`)
@@ -160,7 +161,7 @@ sequenceDiagram
 
 ### Source Files (`backend/src/`)
 - Entry & Root: `main.ts`, `app.module.ts`, `app.controller.ts`, `app.service.ts`
-- Chat: `chat/chat.module.ts`, `chat/chat.controller.ts`, `chat/chat.service.ts` (`prompts/base.system.md`, document-intent output routing, `PipelineRunnerService` execution, type hints, code-intent -> coder routing, follow-up conversion, HTML artifact file saving), `chat/conversations.service.ts`, `chat/attachment-extractor.service.ts`, `chat/chat.types.ts` (`StoredAttachmentMeta` + `GeneratedAttachmentDto`)
+- Chat: `chat/chat.module.ts`, `chat/chat.controller.ts`, `chat/chat.service.ts` (`prompts/base.system.md`, revise-vs-new + image-edit routing, document-intent output routing, `PipelineRunnerService` execution & incremental revisions, follow-up conversion, HTML/doc/image artifact versioning), `chat/image-edit.ts`, `chat/conversations.service.ts`, `chat/attachment-extractor.service.ts`, `chat/chat.types.ts` (`StoredAttachmentMeta` + `GeneratedAttachmentDto`)
 - Database: `database/database.module.ts`, `database/database.service.ts`, `database/database.schema.ts`
 - Documents: `documents/documents.module.ts`, `documents/documents.controller.ts`, `documents/documents.service.ts`, `documents/artifacts.controller.ts`, `documents/artifacts.service.ts` (CSP HTML preview + download + open tracking), `documents/pdf-extractor.service.ts`, `documents/vector-store.service.ts`, `documents/documents.types.ts`
 - Feedback: `feedback/feedback.module.ts`, `feedback/feedback.controller.ts`, `feedback/feedback.service.ts`

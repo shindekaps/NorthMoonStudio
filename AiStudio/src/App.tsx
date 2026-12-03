@@ -71,12 +71,19 @@ export function App() {
     denyTool,
   } = useChatStream({
     activeConversation,
+    activeArtifactId: activeArtifact?.id,
     setConversations,
     documents,
+    setDocuments,
     memoryRules,
     settings,
     showScrollBottom,
     scrollToBottom,
+    onArtifactUpdated: (updatedAtt) => {
+      setActiveArtifact((curr) =>
+        curr && curr.id === updatedAtt.id ? { ...curr, ...updatedAtt } : curr,
+      );
+    },
     showToast,
   });
 
@@ -169,6 +176,7 @@ export function App() {
           conversations={conversations}
           activeConversation={activeConversation}
           activeConversationId={activeConversationId}
+          documents={documents}
           activeSources={activeSources}
           isStreaming={isStreaming}
           ragEnabled={settings.ragEnabled !== false}
@@ -190,6 +198,7 @@ export function App() {
             setActiveArtifact(att);
           }}
           onCloseArtifact={() => setActiveArtifact(null)}
+          onArtifactChange={(updated) => setActiveArtifact(updated)}
           onSendMessage={sendMessage}
           onStopStreaming={stopStreaming}
           onRegenerate={regenerateLastMessage}

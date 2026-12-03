@@ -12,10 +12,16 @@ export function initializeDatabaseSchema(db: Database.Database): void {
       title TEXT NOT NULL,
       category TEXT NOT NULL DEFAULT 'Today',
       model TEXT NOT NULL,
+      active_artifact_id TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
   `);
+
+  const convCols = db.prepare('PRAGMA table_info(conversations)').all() as Array<{ name: string }>;
+  if (!convCols.some((c) => c.name === 'active_artifact_id')) {
+    db.exec('ALTER TABLE conversations ADD COLUMN active_artifact_id TEXT');
+  }
 
   // 2. Messages table
   db.exec(`
@@ -49,7 +55,8 @@ export function initializeDatabaseSchema(db: Database.Database): void {
       status TEXT NOT NULL,
       pages INTEGER NOT NULL DEFAULT 1,
       summary TEXT,
-      topics TEXT
+      topics TEXT,
+      file_path TEXT
     );
   `);
 
@@ -60,6 +67,9 @@ export function initializeDatabaseSchema(db: Database.Database): void {
   }
   if (!docColNames.has('topics')) {
     db.exec('ALTER TABLE documents ADD COLUMN topics TEXT');
+  }
+  if (!docColNames.has('file_path')) {
+    db.exec('ALTER TABLE documents ADD COLUMN file_path TEXT');
   }
 
   // 4. Memory rules (persistent user preferences injected into prompts)
@@ -130,7 +140,7 @@ export function initializeDatabaseSchema(db: Database.Database): void {
     );
   `);
 
-  // 7. Artifacts table (generated HTML prototypes and compiled PDF/DOCX/PPTX files)
+  // 7. Artifacts table (generated HTML prototypes, documents, and images)
   db.exec(`
     CREATE TABLE IF NOT EXISTS artifacts (
       id TEXT PRIMARY KEY,
@@ -138,12 +148,38 @@ export function initializeDatabaseSchema(db: Database.Database): void {
       message_id TEXT,
       kind TEXT NOT NULL,
       name TEXT NOT NULL,
+      title TEXT,
       path TEXT NOT NULL,
       mime TEXT NOT NULL,
       size INTEGER NOT NULL DEFAULT 0,
       status TEXT NOT NULL DEFAULT 'ready',
+      current_version INTEGER NOT NULL DEFAULT 1,
       opened_at TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `);
+
+  const artCols = db.prepare('PRAGMA table_info(artifacts)').all() as Array<{ name: string }>;
+  const artColNames = new Set(artCols.map((c) => c.name));
+  if (!artColNames.has('title')) {
+    db.exec('ALTER TABLE artifacts ADD COLUMN title TEXT');
+  }
+  if (!artColNames.has('current_version')) {
+    db.exec('ALTER TABLE artifacts ADD COLUMN current_version INTEGER NOT NULL DEFAULT 1');
+  }
+
+  // 8. Artifact versions table (stores structured source_json for incremental revisions)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS artifact_versions (
+      id TEXT PRIMARY KEY,
+      artifact_id TEXT NOT NULL,
+      version INTEGER NOT NULL,
+      parent_version INTEGER,
+      source_json TEXT NOT NULL,
+      rendered_path TEXT NOT NULL,
+      change_summary TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE (artifact_id, version)
     );
   `);
 }

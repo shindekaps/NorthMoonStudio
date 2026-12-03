@@ -17,6 +17,8 @@ export interface StoredAttachmentMeta {
   mimeType: string;
   size: number;
   previewUrl?: string;
+  documentId?: string;
+  fileUrl?: string;
 }
 
 /**
@@ -29,6 +31,8 @@ export interface GeneratedAttachmentDto {
   mime: string;
   size: number;
   status: 'generating' | 'ready' | 'failed';
+  version?: number;
+  changeSummary?: string;
   progress?: { done: number; total: number };
   url?: string;
   previewUrl?: string;
@@ -74,5 +78,7 @@ export interface StreamChatDto {
   systemPrompt?: string;
   ragEnabled?: boolean;
   imageGeneration?: boolean;
+  activeArtifactId?: string;
+  selectedDocumentIds?: string[];
   attachments?: ChatAttachmentDto[];
 }

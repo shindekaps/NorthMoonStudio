@@ -159,7 +159,19 @@ export class ToolsService {
   async execute(
     toolName: string,
     args: any,
-  ): Promise<{ result: string; pdfUrl?: string; imageUrl?: string; filename?: string }> {
+  ): Promise<{
+    result: string;
+    pdfUrl?: string;
+    imageUrl?: string;
+    filename?: string;
+    seed?: number;
+    width?: number;
+    height?: number;
+    steps?: number;
+    denoise?: number;
+    strategy?: string;
+    prompt?: string;
+  }> {
     switch (toolName) {
       case 'calculator': {
         try {
@@ -252,13 +264,24 @@ export class ToolsService {
             width: args.width ? Number(args.width) : undefined,
             height: args.height ? Number(args.height) : undefined,
             steps: args.steps ? Number(args.steps) : undefined,
+            seed: args.seed ? Number(args.seed) : undefined,
             initImageBase64: args.initImageBase64 ? String(args.initImageBase64) : undefined,
+            maskBox: args.maskBox,
             denoise: args.denoise ? Number(args.denoise) : undefined,
+            strategy: args.strategy ? String(args.strategy) : undefined,
+            transform: args.transform,
           });
           return {
             result: `Generated image '${img.filename}' (${img.sizeBytes} bytes) at ${img.imageUrl}`,
             imageUrl: img.imageUrl,
             filename: img.filename,
+            seed: img.seed,
+            width: img.width,
+            height: img.height,
+            steps: img.steps,
+            denoise: img.denoise,
+            strategy: img.strategy,
+            prompt: img.prompt,
           };
         } catch (err: any) {
           return { result: `Failed to generate image: ${err.message}` };

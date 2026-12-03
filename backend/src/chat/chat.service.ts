@@ -5,11 +5,12 @@ import * as path from 'node:path';
 import { OllamaService, type OllamaChatMessage } from '../ollama/ollama.service';
 import { GpuPriority } from '../ollama/gpu-scheduler.service';
 import { MODEL_ROLES, ROLE_OPTIONS } from '../ollama/model-roles.config';
-import { ArtifactsService } from '../documents/artifacts.service';
+import { ArtifactsService, type ArtifactRecord } from '../documents/artifacts.service';
 import { DocumentsService } from '../documents/documents.service';
 import { OutputFilesService } from '../skills/handlers/output-files.service';
 import { MemoryService } from '../memory/memory.service';
 import { ToolsService } from '../tools/tools.service';
+import { ImageGenerationService } from '../tools/image-generation.service';
 import {
   SkillRouterService,
   type DocumentTypeHint,
@@ -31,6 +32,12 @@ import {
 import type { Skill, SkillPostAction } from '../skills/skills.types';
 import { ConversationsService } from './conversations.service';
 import { AttachmentExtractorService } from './attachment-extractor.service';
+import {
+  classifyImageIntent,
+  detectCodeTransform,
+  isLocalMaskedEditRequest,
+  IMAGE_EDIT_PLAN_SCHEMA,
+} from './image-edit';
 import type {
   ConversationDto,
   GeneratedAttachmentDto,
@@ -61,6 +68,7 @@ export class ChatService {
     private readonly documentsService: DocumentsService,
     private readonly memoryService: MemoryService,
     private readonly toolsService: ToolsService,
+    private readonly imageGenerationService: ImageGenerationService,
     private readonly skillRouter: SkillRouterService,
     private readonly skillSync: SkillSyncService,
     private readonly outputHandlers: OutputHandlerRegistry,
@@ -114,12 +122,29 @@ export class ChatService {
 
     this.conversationsService.ensureConversation(convId, model);
 
+    const cleanUserQuery = dto.message.replace(/^\/pdf\b/i, '').trim() || dto.message;
+    const hasAttachedImage = (dto.attachments || []).some((a) =>
+      (a.mimeType || '').toLowerCase().startsWith('image/'),
+    );
+    const activeArtifact = this.artifactsService.getActiveArtifact(convId, dto.activeArtifactId);
+    const recentImageRef = this.findLatestConversationImage(convId, activeArtifact);
+    const preImageIntent = classifyImageIntent(
+      cleanUserQuery,
+      hasAttachedImage,
+      Boolean(recentImageRef),
+    );
+    const isImageEditOrGenPre =
+      Boolean(dto.imageGeneration) ||
+      (hasAttachedImage && preImageIntent === 'edit') ||
+      (Boolean(recentImageRef) && preImageIntent === 'edit');
+
     // 1. Extract ephemeral per-message context from attached files
+    // (Skip slow document OCR when attached image is meant for editing/generation)
     if (dto.attachments && dto.attachments.length > 0) {
       this.logger.log(`Extracting ${dto.attachments.length} attachment(s) for ${convId}...`);
       this.sendSse(res, {
         type: 'status',
-        message: dto.imageGeneration
+        message: isImageEditOrGenPre
           ? 'Preparing attached image...'
           : 'Extracting text from attached files...',
       });
@@ -128,7 +153,28 @@ export class ChatService {
       images: attachedImages,
       textContexts: attachedTextContexts,
       storedMetadata: storedAttachments,
-    } = await this.attachmentExtractor.extractFromAttachments(dto.attachments);
+      indexedDocuments,
+    } = await this.attachmentExtractor.extractFromAttachments(dto.attachments, {
+      skipImageOcr: isImageEditOrGenPre,
+    });
+
+    if (indexedDocuments.length > 0) {
+      this.sendSse(res, { type: 'documents_updated', documents: indexedDocuments });
+    }
+
+    // 1b. Load user-selected Knowledge Base PDFs/documents if picked for this turn
+    const selectedCitations =
+      Array.isArray(dto.selectedDocumentIds) && dto.selectedDocumentIds.length > 0
+        ? await this.documentsService.getChunksForDocumentIds(
+            dto.selectedDocumentIds,
+            cleanUserQuery,
+          )
+        : [];
+    for (const c of selectedCitations) {
+      attachedTextContexts.push(
+        `[Selected Knowledge Base Document: ${c.source} (p.${c.page})]\n${c.excerpt}`,
+      );
+    }
 
     // 2. Persist the user message before starting inference
     const userMsgId = `msg-${Date.now()}`;
@@ -143,16 +189,68 @@ export class ChatService {
     this.sendSse(res, { type: 'user_message_saved', messageId: userMsgId });
 
     const priorHistory = this.conversationsService.getMessageHistory(convId);
-    const hasAttachments = attachedImages.length > 0 || attachedTextContexts.length > 0;
-    const cleanUserQuery = dto.message.replace(/^\/pdf\b/i, '').trim() || dto.message;
+    const hasAttachments =
+      attachedImages.length > 0 ||
+      attachedTextContexts.length > 0 ||
+      selectedCitations.length > 0;
     this.memoryService.rememberPreferencesFromMessage(cleanUserQuery);
-    const attachmentNames = (dto.attachments || []).map((a) => a.name).filter(Boolean);
+    const selectedDocNames = Array.from(new Set(selectedCitations.map((c) => c.source)));
+    const attachmentNames = [
+      ...(dto.attachments || []).map((a) => a.name).filter(Boolean),
+      ...selectedDocNames,
+    ];
     const routerQuery =
       attachmentNames.length > 0
         ? `${cleanUserQuery} [Attached files: ${attachmentNames.join(', ')}]`
         : cleanUserQuery;
 
-    // 2b. Fast follow-up conversion ("Make a PDF of the above", "turn that into a doc")
+    // 2a. Route attached image edits & current-image follow-up edits directly before chat/OCR
+    if (
+      Boolean(dto.imageGeneration) ||
+      (attachedImages.length > 0 && preImageIntent === 'edit') ||
+      (activeArtifact?.kind === 'image' && preImageIntent === 'edit') ||
+      (!activeArtifact && Boolean(recentImageRef) && preImageIntent === 'edit')
+    ) {
+      await this.handleImageGeneration(
+        res,
+        convId,
+        dto.message,
+        attachedImages,
+        priorHistory,
+        nowStr,
+        {
+          imageIntent: preImageIntent,
+          activeArtifact,
+          recentImageRef,
+        },
+      );
+      return;
+    }
+
+    // 2b. Revise-or-New check BEFORE wantsDocument() when a document/UI artifact is active
+    if (activeArtifact && activeArtifact.kind !== 'image') {
+      const revDecision = await this.skillRouter.resolveRevisionIntent(cleanUserQuery, {
+        id: activeArtifact.id,
+        kind: activeArtifact.kind,
+        title: activeArtifact.title || activeArtifact.name,
+        version: activeArtifact.currentVersion,
+      });
+      if (revDecision.mode === 'revise') {
+        const handled = await this.handleArtifactRevision(
+          res,
+          convId,
+          activeArtifact,
+          cleanUserQuery,
+          nowStr,
+          dto.message,
+        );
+        if (handled) {
+          return;
+        }
+      }
+    }
+
+    // 2c. Fast follow-up conversion ("Make a PDF of the above", "turn that into a doc")
     if (!dto.imageGeneration && isFollowUpDocumentConversion(cleanUserQuery)) {
       const previousAssistant = [...priorHistory]
         .slice(0, -1)
@@ -260,11 +358,19 @@ export class ChatService {
         attachedImages,
         priorHistory,
         nowStr,
+        {
+          imageIntent: preImageIntent,
+          activeArtifact,
+          recentImageRef,
+        },
       );
       return;
     }
 
-    const citations = rawCitations;
+    const citations =
+      selectedCitations.length > 0
+        ? selectedCitations
+        : rawCitations;
     if (citations.length > 0) {
       this.sendSse(res, { type: 'citations', citations });
     }
@@ -818,7 +924,13 @@ export class ChatService {
 
       if (result.type === 'file' && result.url) {
         const kind = this.kindFromFileName(result.fileName);
-        const readyAtt = this.toGeneratedAttachment(result, kind, runResult.title, convId);
+        const readyAtt = this.toGeneratedAttachment(
+          result,
+          kind,
+          runResult.title,
+          convId,
+          runResult.sourceState,
+        );
         attachments.push(readyAtt);
         this.sendSse(res, { type: 'attachment', attachment: readyAtt });
 
@@ -895,6 +1007,7 @@ export class ChatService {
     kind: GeneratedAttachmentDto['kind'],
     title: string,
     conversationId?: string,
+    sourceJson?: Record<string, unknown>,
   ): GeneratedAttachmentDto {
     const ext = kind === 'image' ? 'png' : kind;
     const slug = (title || 'output')
@@ -912,8 +1025,10 @@ export class ChatService {
           conversationId,
           kind,
           name: friendlyName,
+          title,
           mime: result.mime || stored.mime,
           buffer,
+          sourceJson,
         });
         return {
           id: artifact.id,
@@ -922,8 +1037,9 @@ export class ChatService {
           mime: artifact.mime,
           size: artifact.size,
           status: 'ready',
+          version: artifact.currentVersion,
           url: `/api/artifacts/${artifact.id}/download`,
-          previewUrl: `/api/artifacts/${artifact.id}/preview`,
+          previewUrl: `/api/artifacts/${artifact.id}/preview?v=${artifact.currentVersion}`,
           ...(kind === 'html' ? { codeUrl: `/api/artifacts/${artifact.id}/code` } : {}),
         };
       } catch {
@@ -1141,6 +1257,221 @@ export class ChatService {
     }
   }
 
+  private findLatestConversationImage(
+    convId: string,
+    activeArtifact?: ArtifactRecord | null,
+  ): { base64: string; prompt?: string; seed?: number; artifactId?: string } | null {
+    if (activeArtifact?.kind === 'image' && fs.existsSync(activeArtifact.path)) {
+      const latest = this.artifactsService.getLatestVersion<{
+        prompt?: string;
+        seed?: number;
+      }>(activeArtifact.id);
+      return {
+        base64: fs.readFileSync(activeArtifact.path).toString('base64'),
+        prompt: latest?.source?.prompt,
+        seed: latest?.source?.seed,
+        artifactId: activeArtifact.id,
+      };
+    }
+
+    const conv = this.conversationsService.getConversation(convId);
+    if (!conv?.messages?.length) return null;
+
+    for (const msg of [...conv.messages].reverse()) {
+      const attImg = msg.attachments?.find(
+        (a): a is import('./chat.types').GeneratedAttachmentDto =>
+          'kind' in a && a.kind === 'image' && a.status === 'ready',
+      );
+      if (attImg) {
+        try {
+          const art = this.artifactsService.getArtifact(attImg.id);
+          const latest = this.artifactsService.getLatestVersion<{
+            prompt?: string;
+            seed?: number;
+          }>(art.id);
+          return {
+            base64: fs.readFileSync(art.path).toString('base64'),
+            prompt: latest?.source?.prompt,
+            seed: latest?.source?.seed,
+            artifactId: art.id,
+          };
+        } catch {
+          // Continue scanning toolCalls/attachments
+        }
+      }
+
+      const imgTool = msg.toolCalls?.find(
+        (t) => t.toolName === 'generate_image' && (t.filename || t.imageUrl),
+      );
+      if (imgTool) {
+        const fname =
+          imgTool.filename ||
+          String(imgTool.imageUrl || '')
+            .split('/')
+            .pop()
+            ?.split('?')[0];
+        if (fname) {
+          const b64 = this.imageGenerationService.readImageAsBase64(fname);
+          if (b64) {
+            return {
+              base64: b64,
+              prompt: imgTool.args?.prompt,
+              seed: imgTool.args?.seed,
+            };
+          }
+        }
+      }
+
+      const mdMatch = /!\[[^\]]*\]\(\/api\/tools\/image\/([^)?\s]+)/i.exec(
+        msg.content || '',
+      );
+      if (mdMatch?.[1]) {
+        const b64 = this.imageGenerationService.readImageAsBase64(mdMatch[1]);
+        if (b64) return { base64: b64 };
+      }
+
+      const userImg = msg.attachments?.find(
+        (a): a is import('./chat.types').StoredAttachmentMeta =>
+          'previewUrl' in a && Boolean(a.previewUrl?.startsWith('data:image/')),
+      );
+      if (userImg?.previewUrl) {
+        return { base64: userImg.previewUrl };
+      }
+    }
+
+    return null;
+  }
+
+  private async handleArtifactRevision(
+    res: Response,
+    convId: string,
+    activeArtifact: ArtifactRecord,
+    userQuery: string,
+    nowStr: string,
+    rawUserMessage: string,
+  ): Promise<boolean> {
+    const latest = this.artifactsService.getLatestVersion<any>(activeArtifact.id);
+    if (!latest?.source) {
+      return false;
+    }
+
+    const emitProgress = (ev: { message: string }) => {
+      this.sendSse(res, { type: 'status', message: ev.message });
+    };
+
+    try {
+      let updatedArtifact: ArtifactRecord;
+      let changeSummary = '';
+      let replyText = '';
+
+      if (latest.source.kind === 'ui') {
+        const revised = await this.pipelineRunner.reviseUiPrototype({
+          currentSource: latest.source,
+          userQuery,
+          onProgress: emitProgress,
+        });
+        updatedArtifact = this.artifactsService.saveRevision({
+          artifactId: activeArtifact.id,
+          buffer: Buffer.from(revised.content, 'utf8'),
+          title: revised.title,
+          mime: 'text/html; charset=utf-8',
+          sourceJson: revised.sourceState,
+          changeSummary: revised.changeSummary,
+        });
+        changeSummary = revised.changeSummary;
+        replyText = `Updated **${revised.title}** (**v${updatedArtifact.currentVersion}**): ${changeSummary}. Untouched screens were kept unchanged.`;
+      } else if (latest.source.kind === 'document') {
+        const revised = await this.pipelineRunner.reviseDocument({
+          currentSource: latest.source,
+          currentVersion: activeArtifact.currentVersion,
+          userQuery,
+          preferredPalette: this.memoryService.getPreferredPalette() ?? undefined,
+          onProgress: emitProgress,
+        });
+
+        const syntheticSkill: Skill = {
+          id: latest.source.skillId || 'document',
+          name: 'Document Generator',
+          description: 'Document revision renderer',
+          examples: [],
+          output_type: revised.outputType,
+          post_action: revised.postAction,
+          output: { default: 'chat', on_document_request: revised.postAction },
+          template: 'document',
+          multi_step: true,
+          version: 2,
+          enabled: true,
+          prompt: '',
+          hash: 'document-revision',
+        };
+        const renderResult = await this.outputHandlers.execute(revised.content, syntheticSkill, {
+          documentIntent: 'yes',
+          overridePostAction: revised.postAction,
+          title: revised.title,
+          theme: revised.theme,
+          tokensCss: revised.tokensCss,
+        });
+
+        if (renderResult.type !== 'file' || !renderResult.fileName) {
+          throw new Error('Revised document could not be rendered to file.');
+        }
+        const stored = this.outputFilesService.getFileForUser(renderResult.fileName);
+        const buf = fs.readFileSync(stored.filePath);
+        updatedArtifact = this.artifactsService.saveRevision({
+          artifactId: activeArtifact.id,
+          buffer: buf,
+          title: revised.title,
+          mime: renderResult.mime || stored.mime,
+          sourceJson: revised.sourceState,
+          changeSummary: revised.changeSummary,
+        });
+        changeSummary = revised.changeSummary;
+        replyText = `Updated **${revised.title}** (**v${updatedArtifact.currentVersion}**): ${changeSummary}. Untouched sections remain identical.`;
+      } else {
+        return false;
+      }
+
+      const updatedAtt: GeneratedAttachmentDto = {
+        id: updatedArtifact.id,
+        kind: updatedArtifact.kind,
+        name: updatedArtifact.name,
+        mime: updatedArtifact.mime,
+        size: updatedArtifact.size,
+        status: 'ready',
+        version: updatedArtifact.currentVersion,
+        changeSummary,
+        url: `/api/artifacts/${updatedArtifact.id}/download`,
+        previewUrl: `/api/artifacts/${updatedArtifact.id}/preview?v=${updatedArtifact.currentVersion}`,
+        ...(updatedArtifact.kind === 'html'
+          ? { codeUrl: `/api/artifacts/${updatedArtifact.id}/code?v=${updatedArtifact.currentVersion}` }
+          : {}),
+      };
+
+      this.conversationsService.updateMessageAttachment(convId, updatedAtt);
+      this.sendSse(res, { type: 'attachment', attachment: updatedAtt });
+      this.sendSse(res, { type: 'chunk', delta: replyText });
+
+      const assistantMsgId = `msg-${Date.now() + 1}`;
+      this.artifactsService.linkMessage(updatedArtifact.id, assistantMsgId);
+      this.conversationsService.saveMessage({
+        id: assistantMsgId,
+        conversationId: convId,
+        role: 'assistant',
+        content: replyText,
+        timestamp: nowStr,
+        attachments: [updatedAtt],
+      });
+      this.conversationsService.autoTitleIfNeeded(convId, rawUserMessage);
+      this.sendSse(res, { type: 'done', messageId: assistantMsgId });
+      res.end();
+      return true;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.logger.warn(`Artifact revision failed for ${activeArtifact.id}: ${msg}`);
+      return false;
+    }
+  }
+
   private async handleImageGeneration(
     res: Response,
     convId: string,
@@ -1148,66 +1479,259 @@ export class ChatService {
     attachedImages: string[],
     priorHistory: Array<{ role: string; content: string }>,
     nowStr: string,
+    ctx?: {
+      imageIntent?: string;
+      activeArtifact?: ArtifactRecord | null;
+      recentImageRef?: { base64: string; prompt?: string; seed?: number; artifactId?: string } | null;
+    },
   ): Promise<void> {
-    let initImageBase64 = attachedImages.length > 0 ? attachedImages[0] : undefined;
-    if (!initImageBase64 && priorHistory.length > 1) {
-      const conv = this.conversationsService.getConversation(convId);
-      const lastWithImg = [...(conv?.messages || [])]
-        .reverse()
-        .find(
-          (m) =>
-            m.role === 'user' &&
-            m.attachments?.some(
-              (a) => 'previewUrl' in a && a.previewUrl?.startsWith('data:image/'),
-            ),
-        );
-      const matchedAtt = lastWithImg?.attachments?.find(
-        (a): a is import('./chat.types').StoredAttachmentMeta =>
-          'previewUrl' in a && Boolean(a.previewUrl?.startsWith('data:image/')),
-      );
-      initImageBase64 = matchedAtt?.previewUrl;
-    }
-    const lowerMsg = userMessage.toLowerCase();
-    const denoise =
-      initImageBase64 && /\b(face|match|closer|preserve|keep|same|less)\b/.test(lowerMsg)
-        ? 0.35
+    const cleanMsg = userMessage.trim();
+    const recentRef = ctx?.recentImageRef ?? this.findLatestConversationImage(convId, ctx?.activeArtifact);
+    const hasAttached = attachedImages.length > 0;
+    const isExplicitNew = /\b(new\s+(?:image|picture|photo)|another\s+(?:image|one)|from\s+scratch|generate\s+a\s+new)\b/i.test(
+      cleanMsg,
+    );
+
+    const initImageBase64 = hasAttached
+      ? attachedImages[0]
+      : !isExplicitNew && recentRef && (ctx?.imageIntent === 'edit' || /\b(current|this|it|add|make|change|convert|turn|pixel|remove|replace|put)\b/i.test(cleanMsg))
+        ? recentRef.base64
         : undefined;
-    this.sendSse(res, {
-      type: 'status',
-      message: initImageBase64
-        ? 'Editing image (FLUX.1 schnell img2img)...'
-        : 'Creating image (FLUX.1 schnell)...',
-    });
+
+    const targetArtifactId = !hasAttached && !isExplicitNew ? recentRef?.artifactId : undefined;
+    let effectivePrompt = cleanMsg;
+    let denoise: number | undefined;
+    let strategy: string = initImageBase64 ? 'edit' : 'new';
+    let changeSummary = initImageBase64 ? cleanMsg.slice(0, 80) : 'Initial image';
+    const seed = !hasAttached && !isExplicitNew ? recentRef?.seed : undefined;
+    const codeTransform = initImageBase64 ? detectCodeTransform(cleanMsg) : null;
+    const needsMaskedInpaint = Boolean(
+      initImageBase64 && !codeTransform && isLocalMaskedEditRequest(cleanMsg),
+    );
+    let maskBox: import('../ollama/ollama.service').VisionMaskBox | undefined;
+
+    if (initImageBase64 && codeTransform) {
+      strategy = 'transform';
+      effectivePrompt = `${codeTransform.op}: ${cleanMsg}`;
+      this.sendSse(res, {
+        type: 'status',
+        message: `Applying image transform (${codeTransform.op})...`,
+      });
+    } else if (initImageBase64) {
+      this.sendSse(res, {
+        type: 'status',
+        message: 'Analyzing image and planning edit...',
+      });
+
+      const parentPrompt = !hasAttached ? recentRef?.prompt : undefined;
+      const visionAnalysis =
+        needsMaskedInpaint || !parentPrompt
+          ? await this.ollamaService.analyzeImageForEdit(initImageBase64, cleanMsg)
+          : null;
+      const sourceDesc = parentPrompt || visionAnalysis?.description || '';
+      if (needsMaskedInpaint) {
+        maskBox = visionAnalysis?.maskBox ?? { x1: 40, y1: 240, x2: 450, y2: 900 };
+        strategy = 'inpaint';
+      }
+
+      try {
+        const editPlanRaw = await this.ollamaService.complete({
+          model: MODEL_ROLES.chat,
+          priority: GpuPriority.TOOL,
+          format: IMAGE_EDIT_PLAN_SCHEMA,
+          temperature: 0.25,
+          numCtx: 4096,
+          numPredict: 360,
+          repeatPenalty: 1.05,
+          think: false,
+          label: 'image-edit-plan',
+          timeoutMs: 45_000,
+          messages: [
+            {
+              role: 'system',
+              content: [
+                'You rewrite an image edit instruction into a complete FLUX prompt describing the FULL final visual scene.',
+                'Never write instructions like "convert to" or "add to current image". Describe what is visually present.',
+                needsMaskedInpaint
+                  ? 'Because masked inpainting will paint the added/changed subject into the target region while preserving the rest, clearly describe the added subject in the target area AND the matching scene/art style/lighting (e.g. "Two cute 3D animated red pandas standing side by side on a mossy forest log..."). Set denoise to 0.95.'
+                  : '- For style conversions (e.g. "convert to pixel style", "anime", "watercolor"): state the medium/style prominently first (e.g. "16-bit retro pixel art sprite illustration, crisp blocky square pixels...") while keeping the subjects/scene intact, and set denoise between 0.78 and 0.86.',
+                'Return ONLY valid JSON matching the schema.',
+              ].join('\n'),
+            },
+            {
+              role: 'user',
+              content: [
+                sourceDesc
+                  ? `Source image visual description: ${sourceDesc}`
+                  : 'Source image provided as img2img/inpaint input.',
+                visionAnalysis?.localPrompt
+                  ? `Vision suggested edit description: ${visionAnalysis.localPrompt}`
+                  : '',
+                `User edit request: ${cleanMsg}`,
+              ]
+                .filter(Boolean)
+                .join('\n'),
+            },
+          ],
+        });
+        const plan = JSON.parse(editPlanRaw) as {
+          strategy?: string;
+          editedPrompt?: string;
+          denoise?: number;
+          changeSummary?: string;
+        };
+        if (plan.editedPrompt?.trim()) {
+          effectivePrompt = plan.editedPrompt.trim();
+        } else if (visionAnalysis?.localPrompt) {
+          effectivePrompt = visionAnalysis.localPrompt;
+        } else if (sourceDesc) {
+          effectivePrompt = `${cleanMsg}, ${sourceDesc}`;
+        }
+        if (needsMaskedInpaint) {
+          denoise = 1.0;
+          strategy = 'inpaint';
+        } else if (typeof plan.denoise === 'number' && Number.isFinite(plan.denoise)) {
+          denoise = Math.min(Math.max(plan.denoise, 0.55), 0.90);
+        }
+        if (!needsMaskedInpaint && plan.strategy) strategy = plan.strategy;
+        if (plan.changeSummary?.trim()) changeSummary = plan.changeSummary.trim();
+      } catch {
+        effectivePrompt =
+          visionAnalysis?.localPrompt ||
+          (sourceDesc ? `${cleanMsg} aesthetic of ${sourceDesc}` : cleanMsg);
+        denoise = needsMaskedInpaint
+          ? 1.0
+          : /\b(pixel|anime|cartoon|watercolor|oil|sketch|style)\b/i.test(cleanMsg)
+            ? 0.82
+            : 0.72;
+      }
+
+      this.sendSse(res, {
+        type: 'status',
+        message: needsMaskedInpaint
+          ? 'Adding edit to image (FLUX.1 schnell inpaint)...'
+          : 'Editing image (FLUX.1 schnell img2img)...',
+      });
+    } else {
+      this.sendSse(res, {
+        type: 'status',
+        message: 'Creating image (FLUX.1 schnell)...',
+      });
+    }
+
     const startedAt = Date.now();
     const toolRes = await this.toolsService.execute('generate_image', {
-      prompt: userMessage,
+      prompt: effectivePrompt,
       ...(initImageBase64 ? { initImageBase64 } : {}),
-      ...(denoise ? { denoise } : {}),
+      ...(maskBox ? { maskBox } : {}),
+      ...(denoise !== undefined ? { denoise } : {}),
+      ...(initImageBase64 ? { steps: needsMaskedInpaint ? 6 : 8 } : {}),
+      ...(seed && strategy === 'tweak' ? { seed } : {}),
+      strategy,
+      ...(codeTransform ? { transform: codeTransform } : {}),
     });
+
     const durationSec = ((Date.now() - startedAt) / 1000).toFixed(2);
     const imageToolCard = {
       id: `tool-${Date.now()}-0`,
       toolName: 'generate_image',
       status: toolRes.imageUrl ? 'done' : 'failed',
       duration: `${durationSec} s`,
-      args: { prompt: userMessage },
+      args: {
+        prompt: effectivePrompt,
+        strategy,
+        ...(toolRes.seed ? { seed: toolRes.seed } : {}),
+        ...(denoise !== undefined ? { denoise } : {}),
+      },
       result: toolRes.result,
       ...(toolRes.imageUrl ? { imageUrl: toolRes.imageUrl, filename: toolRes.filename } : {}),
     };
     this.sendSse(res, { type: 'tool_call', tool: imageToolCard });
 
+    const generatedAttachments: GeneratedAttachmentDto[] = [];
+    let versionLabel = '';
+
+    if (toolRes.imageUrl && toolRes.filename) {
+      try {
+        const b64 = this.imageGenerationService.readImageAsBase64(toolRes.filename);
+        if (b64) {
+          const imgBuf = Buffer.from(b64, 'base64');
+          const imageSourceState = {
+            kind: 'image',
+            prompt: toolRes.prompt || effectivePrompt,
+            seed: toolRes.seed ?? 0,
+            model: MODEL_ROLES.image,
+            width: toolRes.width ?? 1024,
+            height: toolRes.height ?? 1024,
+            steps: toolRes.steps ?? (initImageBase64 ? 10 : 4),
+            denoise: toolRes.denoise,
+            strategy,
+            filename: toolRes.filename,
+            imageUrl: toolRes.imageUrl,
+          };
+
+          const savedArt =
+            targetArtifactId && strategy !== 'new'
+              ? this.artifactsService.saveRevision({
+                  artifactId: targetArtifactId,
+                  buffer: imgBuf,
+                  name: toolRes.filename,
+                  title: cleanMsg.slice(0, 48),
+                  mime: 'image/png',
+                  sourceJson: imageSourceState,
+                  changeSummary,
+                })
+              : this.artifactsService.saveArtifact({
+                  conversationId: convId,
+                  kind: 'image',
+                  name: toolRes.filename,
+                  title: cleanMsg.slice(0, 48),
+                  mime: 'image/png',
+                  buffer: imgBuf,
+                  sourceJson: imageSourceState,
+                  changeSummary,
+                });
+
+          const imgAtt: GeneratedAttachmentDto = {
+            id: savedArt.id,
+            kind: 'image',
+            name: savedArt.name,
+            mime: savedArt.mime,
+            size: savedArt.size,
+            status: 'ready',
+            version: savedArt.currentVersion,
+            changeSummary,
+            url: `/api/artifacts/${savedArt.id}/download`,
+            previewUrl: `/api/artifacts/${savedArt.id}/preview?v=${savedArt.currentVersion}`,
+          };
+          generatedAttachments.push(imgAtt);
+          this.conversationsService.updateMessageAttachment(convId, imgAtt);
+          this.sendSse(res, { type: 'attachment', attachment: imgAtt });
+          versionLabel = ` (v${savedArt.currentVersion})`;
+        }
+      } catch (err) {
+        this.logger.warn(
+          `Failed to persist image artifact version: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+
     const replyContent = toolRes.imageUrl
-      ? `![Generated Image](${toolRes.imageUrl})\n\n🖼️ **[Download Image (${toolRes.filename})](${toolRes.imageUrl}?download=1)**`
+      ? `![Generated Image](${toolRes.imageUrl})\n\n🖼️ **[Download Image (${toolRes.filename})](${toolRes.imageUrl}?download=1)**${versionLabel ? ` — **${versionLabel.trim()}**` : ''}`
       : toolRes.result;
     this.sendSse(res, { type: 'chunk', delta: replyContent });
 
     const assistantMsgId = `msg-${Date.now() + 1}`;
+    for (const att of generatedAttachments) {
+      this.artifactsService.linkMessage(att.id, assistantMsgId);
+    }
     this.conversationsService.saveMessage({
       id: assistantMsgId,
       conversationId: convId,
       role: 'assistant',
       content: replyContent,
       timestamp: nowStr,
+      ...(generatedAttachments.length > 0 ? { attachments: generatedAttachments } : {}),
       toolCalls: [imageToolCard],
     });
     this.conversationsService.autoTitleIfNeeded(convId, userMessage);

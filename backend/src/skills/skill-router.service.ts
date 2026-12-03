@@ -8,8 +8,10 @@ import { MODEL_ROLES, ROLE_OPTIONS } from '../ollama/model-roles.config';
 import { SkillSyncService } from './skill-sync.service';
 import { SkillVectorService } from './skill-vector.service';
 import {
+  classifyRevisionIntent,
   wantsDocument,
   type ResolvedDocumentIntent,
+  type ResolvedRevisionIntent,
 } from './output-routing';
 import type { Skill } from './skills.types';
 
@@ -93,6 +95,60 @@ export class SkillRouterService {
 
     this.cachedRouterSelection = { model, onCpu, expiresAt: now + 60_000 };
     return this.cachedRouterSelection;
+  }
+
+  /**
+   * Resolves whether a message should revise the currently active artifact or create a new one.
+   */
+  async resolveRevisionIntent(
+    query: string,
+    activeSummary: { id: string; kind: string; title: string; version: number },
+  ): Promise<{ mode: ResolvedRevisionIntent; artifactId: string | null }> {
+    const tri = classifyRevisionIntent(query, true);
+    if (tri === 'revise') {
+      return { mode: 'revise', artifactId: activeSummary.id };
+    }
+    if (tri === 'new') {
+      return { mode: 'new', artifactId: null };
+    }
+
+    try {
+      const { model, onCpu } = await this.resolveRouterModel();
+      const raw = await this.ollamaService.complete({
+        model,
+        ...(onCpu ? { numGpu: 0 } : { priority: GpuPriority.TOOL }),
+        messages: [
+          {
+            role: 'system',
+            content:
+              'Decide if the user wants to REVISE the active artifact or create a NEW one. If unclear and the message asks to tweak/improve/continue the subject, prefer "revise". Reply strictly with JSON: {"mode":"revise"|"new"}',
+          },
+          {
+            role: 'user',
+            content: `Active artifact: ${activeSummary.kind} "${activeSummary.title}" (v${activeSummary.version})\nMessage: ${query}`,
+          },
+        ],
+        temperature: ROLE_OPTIONS.router.temperature,
+        numCtx: ROLE_OPTIONS.router.num_ctx,
+        numPredict: 48,
+        repeatPenalty: ROLE_OPTIONS.router.repeat_penalty,
+        think: ROLE_OPTIONS.router.think,
+        format: {
+          type: 'object',
+          properties: { mode: { type: 'string', enum: ['revise', 'new'] } },
+          required: ['mode'],
+        },
+        label: 'revise-intent',
+        timeoutMs: 12_000,
+      });
+      const parsed = JSON.parse(raw) as { mode?: string };
+      if (parsed?.mode === 'new') {
+        return { mode: 'new', artifactId: null };
+      }
+      return { mode: 'revise', artifactId: activeSummary.id };
+    } catch {
+      return { mode: 'revise', artifactId: activeSummary.id };
+    }
   }
 
   /**
