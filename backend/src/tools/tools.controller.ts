@@ -1,5 +1,15 @@
-import { Controller, Post, Body, Get, Param, Res, NotFoundException } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  NotFoundException,
+  Param,
+  Post,
+  Query,
+  Res,
+} from '@nestjs/common';
 import type { Response } from 'express';
+import * as path from 'path';
 import { ToolsService } from './tools.service';
 import { ImageGenerationService } from './image-generation.service';
 
@@ -21,10 +31,20 @@ export class ToolsController {
 
   /** Serves a generated image file from `data/generated-images/`. */
   @Get('image/:filename')
-  getGeneratedImage(@Param('filename') filename: string, @Res() res: Response) {
+  getGeneratedImage(
+    @Param('filename') filename: string,
+    @Query('download') download: string | undefined,
+    @Res() res: Response,
+  ) {
     const filePath = this.imageGenerationService.getImageFilePath(filename);
     if (!filePath) {
       throw new NotFoundException(`Generated image '${filename}' not found`);
+    }
+    if (download === '1' || download === 'true') {
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${path.basename(filePath)}"`,
+      );
     }
     return res.sendFile(filePath);
   }

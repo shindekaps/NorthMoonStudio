@@ -210,6 +210,17 @@ ${tokensCss || `:root { --ui-bg:#F8FAFC; --ui-surface:#FFFFFF; --ui-surface-mute
       syncHash();
 
       document.addEventListener('click', function (e) {
+        var anchor = e.target.closest('a');
+        if (anchor) {
+          var href = anchor.getAttribute('href') || '';
+          if (href.indexOf('#screen-') !== 0) {
+            e.preventDefault();
+            var maybeId = href.replace(/^[#/]+/, '');
+            if (maybeId && screens.some(function (s) { return s.getAttribute('data-screen') === maybeId; })) {
+              location.hash = '#screen-' + maybeId;
+            }
+          }
+        }
         var tabBtn = e.target.closest('[data-tab]');
         if (tabBtn) {
           var tabId = tabBtn.getAttribute('data-tab');
@@ -229,6 +240,10 @@ ${tokensCss || `:root { --ui-bg:#F8FAFC; --ui-surface:#FFFFFF; --ui-surface-mute
           var backdrop = closeBtn.closest('.modal-backdrop');
           if (backdrop) backdrop.classList.remove('is-open');
         }
+      });
+
+      document.addEventListener('submit', function (e) {
+        e.preventDefault();
       });
 
       document.addEventListener('input', function (e) {

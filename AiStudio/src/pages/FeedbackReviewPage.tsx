@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import type { FeedbackLogItem } from "../types";
 import { Button } from "../components/button/Button";
 import { apiService } from "../services/api";
+import { triggerSafeDownload } from "../utils/download";
 import { Download, ThumbsUp, ThumbsDown, ShieldAlert, CheckSquare } from "lucide-react";
 import "./FeedbackReviewPage.css";
 
@@ -46,7 +47,7 @@ export const FeedbackReviewPage: React.FC<FeedbackReviewPageProps> = ({
     // Check if backend is available for direct database export
     const isBackend = await apiService.isBackendAvailable();
     if (isBackend) {
-      window.open("/api/feedback/export", "_blank");
+      await triggerSafeDownload("/api/feedback/export", "feedback-export.jsonl");
       setCopiedNotification(true);
       setTimeout(() => setCopiedNotification(false), 2000);
       return;

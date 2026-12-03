@@ -1193,7 +1193,7 @@ export class ChatService {
     this.sendSse(res, { type: 'tool_call', tool: imageToolCard });
 
     const replyContent = toolRes.imageUrl
-      ? `![Generated Image](${toolRes.imageUrl})\n\n🖼️ **[Download Image (${toolRes.filename})](${toolRes.imageUrl})**`
+      ? `![Generated Image](${toolRes.imageUrl})\n\n🖼️ **[Download Image (${toolRes.filename})](${toolRes.imageUrl}?download=1)**`
       : toolRes.result;
     this.sendSse(res, { type: 'chunk', delta: replyContent });
 

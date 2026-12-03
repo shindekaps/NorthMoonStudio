@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Copy, Check, RotateCw, ThumbsUp, ThumbsDown, Edit3, FileDown } from "lucide-react";
 import { apiService } from "../../services/api";
+import { triggerSafeDownload } from "../../utils/download";
 import "./AssistantMessage.css";
 
 export interface AssistantMessageProps {
@@ -44,13 +45,7 @@ export const AssistantMessage: React.FC<AssistantMessageProps> = ({
         title: "NorthMoon Studio Export",
         content,
       });
-      const link = document.createElement("a");
-      link.href = result.pdfUrl;
-      link.download = result.filename;
-      link.target = "_blank";
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
+      await triggerSafeDownload(result.pdfUrl, result.filename);
     } catch {
       // Non-fatal
     } finally {

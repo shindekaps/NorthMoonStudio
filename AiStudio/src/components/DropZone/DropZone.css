@@ -14,6 +14,21 @@
     border-color var(--dur-fast) var(--ease-out);
 }
 
+.dropzone:hover:not([data-uploading="true"]),
+.dropzone:focus-visible {
+  background: var(--color-tide-soft);
+  border-color: var(--color-tide);
+  outline: none;
+}
+
+.dropzone[data-uploading="true"] {
+  cursor: default;
+}
+
+.dropzone-input {
+  display: none;
+}
+
 .dropzone[data-over="true"] {
   background: var(--color-tide-soft);
   border-color: var(--color-tide);

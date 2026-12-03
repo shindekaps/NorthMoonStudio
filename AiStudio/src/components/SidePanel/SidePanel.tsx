@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import type { GeneratedAttachment } from "../../types";
+import { triggerSafeDownload } from "../../utils/download";
 import "./SidePanel.css";
 
 export interface SidePanelProps {
@@ -188,6 +189,12 @@ export const SidePanel: React.FC<SidePanelProps> = ({ attachment, onClose }) => 
             className="side-icon-btn"
             href={downloadHref}
             download={attachment.name}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(event) => {
+              event.preventDefault();
+              void triggerSafeDownload(downloadHref, attachment.name);
+            }}
             title="Download file"
             aria-label="Download file"
           >
@@ -254,6 +261,12 @@ export const SidePanel: React.FC<SidePanelProps> = ({ attachment, onClose }) => 
               className="side-download-cta"
               href={downloadHref}
               download={attachment.name}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(event) => {
+                event.preventDefault();
+                void triggerSafeDownload(downloadHref, attachment.name);
+              }}
             >
               <Download size={16} />
               <span>Download {attachment.kind.toUpperCase()}</span>

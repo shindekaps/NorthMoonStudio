@@ -142,6 +142,7 @@ flowchart LR
 | **Hooks** | `hooks/index.ts`, `hooks/useAppData.ts`, `hooks/useAutoScroll.ts`, `hooks/useChatStream.ts`, `hooks/useKeyboardShortcuts.ts`, `hooks/useModels.ts`, `hooks/useTheme.ts`, `hooks/useToast.ts` |
 | **Styles** | `styles/tokens.css`, `styles/base.css` |
 | **Services** | `services/api.ts`, `services/ollama.ts`, `services/rag.ts`, `services/storage.ts`, `services/tools.ts` |
+| **Utils** | `utils/download.ts` |
 | **Pages** | `pages/DocumentsPage.tsx`, `pages/MemoryPage.tsx`, `pages/FeedbackReviewPage.tsx`, `pages/SettingsPage.tsx`, `pages/DesignSystemPage.tsx` (each with matching `.css`) |
 | **Components** | `components/index.ts` barrel exporting: `ApprovalDialog`, `AssistantMessage`, `button/Button`, `ChatMessageList`, `ChatWorkbench`, `CitationChip`, `CodeBlock`, `Composer`, `DropZone`, `EmptyChatState`, `FileCard`, `MarkdownContent`, `ModelSelector`, `SidePanel`, `Sidebar`, `SourcesPanel`, `StatusBadge`, `TextInput`, `Toast`, `ToolCallCard`, `Topbar`, `UserMessage` |
 | **Infra** | `vite.config.ts`, `nginx.conf`, `Dockerfile` |
