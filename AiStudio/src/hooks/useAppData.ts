@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { apiService } from "../services/api";
+import { getCitationAccuracy } from "../services/rag";
 import { storageService } from "../services/storage";
 import type {
   AppSettings,
@@ -50,22 +51,51 @@ export function useAppData({ showToast }: UseAppDataOptions) {
   );
 
   /**
-   * Flattens citations across all messages in the active conversation for the SourcesPanel.
+   * Flattens and deduplicates RAG citations across messages in the active
+   * conversation only (excluding image-generation turns where RAG isn't used).
    */
-  const activeSources = useMemo<SourceItem[]>(
-    () =>
-      activeConversation?.messages
-        .flatMap((m) => m.citations || [])
-        .map((c) => ({
-          id: `${c.source}-${c.page}-${c.index}`,
-          index: c.index,
+  const activeSources = useMemo<SourceItem[]>(() => {
+    if (!activeConversation?.messages?.length) return [];
+
+    const seenIndex = new Map<string, number>();
+    const uniqueSources: SourceItem[] = [];
+
+    for (const msg of activeConversation.messages) {
+      const isImageGenMsg =
+        msg.toolCalls?.some((t) => t.toolName === "generate_image") ?? false;
+      if (isImageGenMsg || !msg.citations?.length) continue;
+
+      for (const c of msg.citations) {
+        const page = typeof c.page === "number" ? c.page : 1;
+        const snippet =
+          c.excerpt || "Verified supporting passage from the indexed local document.";
+        const accuracy = getCitationAccuracy(c);
+        const dedupeKey = `${c.source}::${page}::${snippet}`;
+        const existingIdx = seenIndex.get(dedupeKey);
+        if (existingIdx !== undefined) {
+          const prevAccuracy = uniqueSources[existingIdx].accuracy;
+          if (
+            typeof accuracy === "number" &&
+            (typeof prevAccuracy !== "number" || accuracy > prevAccuracy)
+          ) {
+            uniqueSources[existingIdx] = { ...uniqueSources[existingIdx], accuracy };
+          }
+          continue;
+        }
+        seenIndex.set(dedupeKey, uniqueSources.length);
+        uniqueSources.push({
+          id: `${dedupeKey}::${uniqueSources.length + 1}`,
+          index: uniqueSources.length + 1,
           fileName: c.source,
-          page: typeof c.page === "number" ? c.page : 1,
-          highlightedSnippet:
-            c.excerpt || "Verified supporting passage from the indexed local document.",
-        })) || [],
-    [activeConversation],
-  );
+          page,
+          highlightedSnippet: snippet,
+          accuracy,
+        });
+      }
+    }
+
+    return uniqueSources;
+  }, [activeConversation]);
 
   /**
    * Synchronizes conversations, documents, memory rules, and feedback from the

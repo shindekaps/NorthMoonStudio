@@ -18,7 +18,7 @@ export const ragService = {
         const page = await pdf.getPage(pageNum);
         const textContent = await page.getTextContent();
         const pageText = textContent.items
-          .map((item: any) => item.str || "")
+          .map((item) => ("str" in item && typeof item.str === "string" ? item.str : ""))
           .join(" ")
           .replace(/\s+/g, " ")
           .trim();
@@ -118,6 +118,24 @@ export const ragService = {
       source: m.source,
       page: m.page,
       excerpt: m.text,
+      accuracy: Math.max(
+        0,
+        Math.min(100, Math.round((m.score / Math.max(keywords.length, 1)) * 100)),
+      ),
     }));
   },
 };
+
+/**
+ * Resolves a `0`–`100` accuracy percentage from a citation's explicit `accuracy`
+ * or converts LanceDB squared L2 `distance` for older saved messages.
+ */
+export function getCitationAccuracy(citation: Citation): number | undefined {
+  if (typeof citation.accuracy === "number" && Number.isFinite(citation.accuracy)) {
+    return Math.max(0, Math.min(100, Math.round(citation.accuracy)));
+  }
+  if (typeof citation.distance === "number" && Number.isFinite(citation.distance)) {
+    return Math.max(0, Math.min(100, Math.round((1 - citation.distance / 2) * 100)));
+  }
+  return undefined;
+}

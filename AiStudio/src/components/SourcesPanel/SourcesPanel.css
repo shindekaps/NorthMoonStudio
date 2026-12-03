@@ -68,6 +68,15 @@
   color: var(--color-muted);
 }
 
+.sources-empty {
+  padding: var(--space-4);
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-muted);
+  font: 400 var(--text-xs) var(--font-sans);
+  text-align: center;
+}
+
 .sources-list {
   display: flex;
   flex-direction: column;
@@ -101,6 +110,32 @@
 .source-card-name {
   color: var(--color-ink);
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.source-card-accuracy {
+  font: 600 11px var(--font-mono);
+  padding: 2px 6px;
+  border-radius: var(--radius-full);
+  white-space: nowrap;
+}
+
+.source-card-accuracy.tier-high {
+  color: #0f766e;
+  background: rgba(15, 118, 110, 0.12);
+}
+
+.source-card-accuracy.tier-medium {
+  color: var(--color-saffron-ink);
+  background: var(--color-saffron-soft);
+}
+
+.source-card-accuracy.tier-low {
+  color: var(--color-muted);
+  background: var(--color-sunken);
 }
 
 .source-card-page {

@@ -85,6 +85,8 @@ export function App() {
       selectSession(id);
       setActiveTab("chat");
       setIsMobileMenuOpen(false);
+      setIsSourcesOpen(false);
+      setActiveArtifact(null);
     },
     [selectSession],
   );
@@ -93,6 +95,8 @@ export function App() {
     void createNewChat();
     setActiveTab("chat");
     setIsMobileMenuOpen(false);
+    setIsSourcesOpen(false);
+    setActiveArtifact(null);
   }, [createNewChat]);
 
   useKeyboardShortcuts({
@@ -121,7 +125,7 @@ export function App() {
           await updateConversationModel(m.id);
           void loadModels();
         }}
-        isSourcesOpen={isSourcesOpen}
+        isSourcesOpen={isSourcesOpen && activeSources.length > 0}
         sourcesCount={activeSources.length}
         onToggleSources={() => {
           setActiveArtifact(null);
@@ -168,7 +172,7 @@ export function App() {
           activeSources={activeSources}
           isStreaming={isStreaming}
           ragEnabled={settings.ragEnabled !== false}
-          isSourcesOpen={isSourcesOpen}
+          isSourcesOpen={isSourcesOpen && activeSources.length > 0}
           activeArtifact={activeArtifact}
           isMobileMenuOpen={isMobileMenuOpen}
           showScrollBottom={showScrollBottom}

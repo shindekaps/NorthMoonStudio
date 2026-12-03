@@ -6,6 +6,8 @@ export interface Citation {
   source: string;
   page?: number | string;
   excerpt?: string;
+  distance?: number;
+  accuracy?: number;
 }
 
 /**
@@ -17,6 +19,7 @@ export interface SourceItem {
   fileName: string;
   page: number;
   highlightedSnippet: string;
+  accuracy?: number;
 }
 
 /**

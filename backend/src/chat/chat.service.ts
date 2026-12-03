@@ -177,7 +177,8 @@ export class ChatService {
     }
 
     // 3. Run SkillRouter, documentIntent check, and KB retrieval in parallel
-    const [routeResult, documentIntent, citations] = await Promise.all([
+    // (Skip KB retrieval completely when explicit imageGeneration mode is active)
+    const [routeResult, documentIntent, rawCitations] = await Promise.all([
       dto.imageGeneration
         ? Promise.resolve<SkillRouteResult>({
             skillId: 'none',
@@ -199,7 +200,9 @@ export class ChatService {
       dto.imageGeneration
         ? Promise.resolve<ResolvedDocumentIntent>('no')
         : this.skillRouter.resolveDocumentIntent(cleanUserQuery),
-      this.retrieveKbCitations(dto, cleanUserQuery, priorHistory, hasAttachments, model),
+      dto.imageGeneration
+        ? Promise.resolve<Awaited<ReturnType<DocumentsService['search']>>>([])
+        : this.retrieveKbCitations(dto, cleanUserQuery, priorHistory, hasAttachments, model),
     ]);
 
     let matchedSkill: Skill | null = routeResult.skill;
@@ -227,10 +230,6 @@ export class ChatService {
       }
     }
 
-    if (citations.length > 0) {
-      this.sendSse(res, { type: 'citations', citations });
-    }
-
     const wantsImageGen =
       Boolean(dto.imageGeneration) || matchedSkill?.post_action === 'send_to_comfyui';
 
@@ -252,7 +251,7 @@ export class ChatService {
       );
     }
 
-    // 4. Direct FLUX.1 schnell image generation / img2img path
+    // 4. Direct FLUX.1 schnell image generation / img2img path (never uses RAG citations)
     if (wantsImageGen) {
       await this.handleImageGeneration(
         res,
@@ -263,6 +262,11 @@ export class ChatService {
         nowStr,
       );
       return;
+    }
+
+    const citations = rawCitations;
+    if (citations.length > 0) {
+      this.sendSse(res, { type: 'citations', citations });
     }
 
     // 5. Build the system prompt (using matched skill prompt or default) + RAG / attachment context

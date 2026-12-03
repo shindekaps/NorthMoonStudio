@@ -144,6 +144,17 @@ export class DocumentsService {
     await this.vectorStoreService.deleteByDocumentId(id);
   }
 
+  /**
+   * Converts LanceDB squared L2 distance (`2 * (1 - cos)`) for unit-normalized
+   * embeddings into a bounded `0`–`100` match accuracy percentage.
+   */
+  private distanceToAccuracy(distance: number | undefined): number | undefined {
+    if (typeof distance !== 'number' || !Number.isFinite(distance)) {
+      return undefined;
+    }
+    return Math.max(0, Math.min(100, Math.round((1 - distance / 2) * 100)));
+  }
+
   /** Embeds a natural-language query and returns the top matching chunks from LanceDB. */
   async search(query: string, limit = 6): Promise<SearchCitation[]> {
     const cleanQuery = query.trim();
@@ -159,6 +170,7 @@ export class DocumentsService {
         page: r.page,
         excerpt: r.text,
         distance: r.distance,
+        accuracy: this.distanceToAccuracy(r.distance),
       }));
     } catch (err: any) {
       this.logger.error(`Search error: ${err.message}`);
@@ -184,23 +196,56 @@ export class DocumentsService {
 
     const topDistance = citations[0].distance ?? 999;
     const highThreshold = Number(process.env.RAG_HIGH_DISTANCE ?? 0.85);
+    const borderlineMaxDistance = Number(process.env.RAG_BORDERLINE_MAX_DISTANCE ?? 1.25);
+
+    const filterRelevantCitations = (items: SearchCitation[]): SearchCitation[] => {
+      const maxChunkDistance = Math.max(highThreshold * 1.15, topDistance + 0.35);
+      const kept = items.filter((c) => (c.distance ?? 0) <= maxChunkDistance);
+      return (kept.length > 0 ? kept : items.slice(0, 1)).map((c, idx) => ({
+        ...c,
+        index: idx + 1,
+      }));
+    };
 
     if (topDistance <= highThreshold) {
-      return { decision: 'rag', band: 'high', topDistance, citations };
+      return {
+        decision: 'rag',
+        band: 'high',
+        topDistance,
+        citations: filterRelevantCitations(citations),
+      };
     }
 
-    // Fast keyword overlap against KB manifest (name, summary, topics)
+    // Fast keyword overlap against KB manifest (name, summary, topics), ignoring generic stopwords
+    const STOPWORDS = new Set([
+      'the', 'and', 'for', 'with', 'from', 'that', 'this', 'these', 'those',
+      'into', 'your', 'about', 'what', 'when', 'where', 'which', 'who', 'how',
+      'can', 'could', 'would', 'should', 'will', 'are', 'was', 'were', 'been',
+      'have', 'has', 'had', 'make', 'create', 'generate', 'build', 'show',
+      'draw', 'design', 'write', 'give', 'using', 'use', 'image', 'picture',
+      'photo', 'illustration', 'document', 'file', 'page', 'pdf', 'app',
+    ]);
     const tokens = query
       .toLowerCase()
       .split(/[^a-z0-9]+/)
-      .filter((t) => t.length >= 3);
-    const manifestCorpus = manifest
-      .map((d) => `${d.name} ${d.summary} ${d.topics.join(' ')}`.toLowerCase())
-      .join(' ');
-    const hasManifestMatch = tokens.some((t) => manifestCorpus.includes(t));
+      .filter((t) => t.length >= 3 && !STOPWORDS.has(t));
+    const manifestWords = new Set(
+      manifest
+        .map((d) => `${d.name} ${d.summary} ${d.topics.join(' ')}`.toLowerCase())
+        .join(' ')
+        .split(/[^a-z0-9]+/)
+        .filter((w) => w.length >= 3),
+    );
+    const hasManifestMatch =
+      tokens.length > 0 && tokens.some((t) => manifestWords.has(t));
 
-    if (hasManifestMatch) {
-      return { decision: 'rag', band: 'borderline', topDistance, citations };
+    if (hasManifestMatch && topDistance <= borderlineMaxDistance) {
+      return {
+        decision: 'rag',
+        band: 'borderline',
+        topDistance,
+        citations: filterRelevantCitations(citations),
+      };
     }
 
     return { decision: 'direct', band: 'low', topDistance, citations: [] };

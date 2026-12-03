@@ -9,6 +9,7 @@ export interface SourceCitation {
   fileName: string;
   page: number;
   highlightedSnippet: string;
+  accuracy?: number;
 }
 
 export interface SourcesPanelProps {
@@ -17,29 +18,10 @@ export interface SourcesPanelProps {
   sources?: SourceCitation[];
 }
 
-const DEFAULT_SOURCES: SourceCitation[] = [
-  {
-    id: "s1",
-    index: 1,
-    fileName: "Report.pdf",
-    page: 4,
-    highlightedSnippet:
-      "Duplicate keys on both sides multiply the result rows. Always verify with df.duplicated(subset=key).sum() before merging large tables.",
-  },
-  {
-    id: "s2",
-    index: 2,
-    fileName: "Report.pdf",
-    page: 7,
-    highlightedSnippet:
-      "Merge validation rule: validate='one_to_one' ensures both keys are strictly unique across matching frames.",
-  },
-];
-
 export const SourcesPanel: React.FC<SourcesPanelProps> = ({
   isOpen,
   onClose,
-  sources = DEFAULT_SOURCES,
+  sources = [],
 }) => {
   if (!isOpen) return null;
 
@@ -61,32 +43,58 @@ export const SourcesPanel: React.FC<SourcesPanelProps> = ({
       </div>
 
       <div className="sources-content">
-        <div className="sources-count">
-          {sources.length} document citation{sources.length === 1 ? "" : "s"} referenced
-        </div>
-
-        <div className="sources-list">
-          {sources.map((item) => (
-            <div key={item.id} className="source-card">
-              <div className="source-card-header">
-                <span className="source-card-badge">[{item.index}]</span>
-                <span className="source-card-name">{item.fileName}</span>
-                <span className="source-card-page">p.{item.page}</span>
-              </div>
-
-              <HighlightedPassage>
-                &ldquo;{item.highlightedSnippet}&rdquo;
-              </HighlightedPassage>
-
-              <div className="source-card-footer">
-                <button type="button" className="source-open-doc-btn">
-                  <span>View page {item.page}</span>
-                  <ExternalLink size={12} />
-                </button>
-              </div>
+        {sources.length === 0 ? (
+          <div className="sources-empty">
+            No knowledge base sources were used in this conversation.
+          </div>
+        ) : (
+          <>
+            <div className="sources-count">
+              {sources.length} document citation{sources.length === 1 ? "" : "s"} referenced
             </div>
-          ))}
-        </div>
+
+            <div className="sources-list">
+              {sources.map((item) => {
+                const accuracyTier =
+                  typeof item.accuracy === "number"
+                    ? item.accuracy >= 75
+                      ? "high"
+                      : item.accuracy >= 50
+                        ? "medium"
+                        : "low"
+                    : undefined;
+                return (
+                  <div key={item.id} className="source-card">
+                    <div className="source-card-header">
+                      <span className="source-card-badge">[{item.index}]</span>
+                      <span className="source-card-name">{item.fileName}</span>
+                      {typeof item.accuracy === "number" && (
+                        <span
+                          className={`source-card-accuracy tier-${accuracyTier}`}
+                          title="Vector similarity match accuracy"
+                        >
+                          {item.accuracy}% match
+                        </span>
+                      )}
+                      <span className="source-card-page">p.{item.page}</span>
+                    </div>
+
+                    <HighlightedPassage>
+                      &ldquo;{item.highlightedSnippet}&rdquo;
+                    </HighlightedPassage>
+
+                    <div className="source-card-footer">
+                      <button type="button" className="source-open-doc-btn">
+                        <span>View page {item.page}</span>
+                        <ExternalLink size={12} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        )}
       </div>
     </aside>
   );

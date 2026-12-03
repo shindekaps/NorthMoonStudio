@@ -237,9 +237,10 @@ export function useChatStream({
         setPendingToolApproval(detectedTool);
       }
 
-      const citations: Citation[] = isRagEnabled
-        ? ragService.searchDocuments(text, documents)
-        : [];
+      const citations: Citation[] =
+        isRagEnabled && !options?.imageGeneration
+          ? ragService.searchDocuments(text, documents)
+          : [];
       if (citations.length > 0) {
         setConversations((prev) =>
           prev.map((c) => {

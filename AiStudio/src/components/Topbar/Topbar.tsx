@@ -144,16 +144,18 @@ export function Topbar({
               onSelectModel={onSelectModel}
             />
 
-            <button
-              type="button"
-              className={`topbar-sources-btn ${isSourcesOpen ? "active" : ""}`}
-              onClick={onToggleSources}
-              title="Toggle sources panel"
-              aria-label="Toggle sources panel"
-            >
-              <BookOpen size={16} />
-              <span>Sources ({sourcesCount})</span>
-            </button>
+            {sourcesCount > 0 && (
+              <button
+                type="button"
+                className={`topbar-sources-btn ${isSourcesOpen ? "active" : ""}`}
+                onClick={onToggleSources}
+                title="Toggle sources panel"
+                aria-label="Toggle sources panel"
+              >
+                <BookOpen size={16} />
+                <span>Sources ({sourcesCount})</span>
+              </button>
+            )}
           </>
         )}
 

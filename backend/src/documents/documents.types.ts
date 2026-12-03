@@ -54,6 +54,8 @@ export interface SearchCitation {
   page: number;
   excerpt: string;
   distance?: number;
+  /** Cosine similarity match accuracy percentage (`0`–`100`). */
+  accuracy?: number;
 }
 
 /**
