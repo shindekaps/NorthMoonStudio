@@ -6,6 +6,7 @@ import type {
   Citation,
   ToolCall,
   ChatAttachment,
+  GeneratedAttachment,
 } from "../types";
 
 const API_BASE = "/api";
@@ -89,6 +90,7 @@ export const apiService = {
     onStatus,
     onCitations,
     onToolCall,
+    onAttachment,
     onDone,
     onError,
   }: {
@@ -105,6 +107,7 @@ export const apiService = {
     onStatus?: (message: string) => void;
     onCitations?: (citations: Citation[]) => void;
     onToolCall?: (tool: ToolCall) => void;
+    onAttachment?: (attachment: GeneratedAttachment) => void;
     onDone: () => void;
     onError: (err: Error) => void;
   }) {
@@ -166,6 +169,8 @@ export const apiService = {
               onCitations?.(event.citations);
             } else if (event.type === "tool_call" && event.tool) {
               onToolCall?.(event.tool);
+            } else if (event.type === "attachment" && event.attachment) {
+              onAttachment?.(event.attachment);
             } else if (event.type === "done") {
               onDone();
               return;

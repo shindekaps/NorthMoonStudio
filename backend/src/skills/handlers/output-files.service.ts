@@ -13,6 +13,7 @@ export interface StoredOutputFile {
   filePath: string;
   mime: string;
   ownerId?: string;
+  sizeBytes?: number;
 }
 
 const SAFE_FILE_ID_REGEX = /^[a-f0-9-]{36}\.[a-z0-9]{2,8}$/i;
@@ -67,6 +68,7 @@ export class OutputFilesService {
       filePath,
       mime,
       ownerId,
+      sizeBytes: buffer.length,
     };
     this.registry.set(id, entry);
     return entry;

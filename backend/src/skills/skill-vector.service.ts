@@ -37,11 +37,58 @@ export interface SkillSearchResult {
   description: string;
 }
 
+export interface SkillSectionChunk {
+  id: string;
+  skillId: string;
+  sectionTitle: string;
+  content: string;
+  score: number;
+}
+
+export interface SkillSectionSearchResult {
+  chunks: SkillSectionChunk[];
+  totalChars: number;
+  estimatedTokens: number;
+}
+
+const CHARS_PER_TOKEN_ESTIMATE = 4;
+
+/** Splits markdown into `## ` section blocks so each section can be embedded independently. */
+export function splitMarkdownSections(
+  markdown: string,
+): Array<{ title: string; content: string }> {
+  const lines = (markdown || '').split(/\r?\n/);
+  const sections: Array<{ title: string; content: string }> = [];
+  let currentTitle = 'Overview';
+  let buffer: string[] = [];
+
+  for (const line of lines) {
+    const headingMatch = /^##\s+(.+)$/.exec(line);
+    if (headingMatch) {
+      const body = buffer.join('\n').trim();
+      if (body) {
+        sections.push({ title: currentTitle, content: body });
+      }
+      currentTitle = headingMatch[1].trim();
+      buffer = [line];
+    } else {
+      buffer.push(line);
+    }
+  }
+  const tail = buffer.join('\n').trim();
+  if (tail) {
+    sections.push({ title: currentTitle, content: tail });
+  }
+  return sections;
+}
+
 @Injectable()
 export class SkillVectorService implements OnModuleInit {
   private readonly logger = new Logger(SkillVectorService.name);
   private db: lancedb.Connection | null = null;
   private readonly tableName = process.env.SKILLS_COLLECTION || 'skills';
+  private readonly sectionsTableName =
+    process.env.SKILL_SECTIONS_COLLECTION || 'skill_sections';
   private readonly embedModel = MODEL_ROLES.embed;
   private readonly lancePath = path.resolve(process.cwd(), 'data', 'lancedb');
 
@@ -104,11 +151,15 @@ export class SkillVectorService implements OnModuleInit {
     if (!table) return { droppedForModelChange: false };
 
     const sample = await table.query().limit(1).toArray();
-    if (sample.length > 0 && sample[0].embed_model !== this.embedModel) {
+    if (table && sample.length > 0 && sample[0].embed_model !== this.embedModel) {
       this.logger.warn(
         `Embedding model changed (${String(sample[0].embed_model)} -> ${this.embedModel}); dropping ${this.tableName} table for full re-sync`,
       );
       await this.db.dropTable(this.tableName);
+      const names = await this.db.tableNames();
+      if (names.includes(this.sectionsTableName)) {
+        await this.db.dropTable(this.sectionsTableName);
+      }
       return { droppedForModelChange: true };
     }
 
@@ -181,17 +232,149 @@ export class SkillVectorService implements OnModuleInit {
         await this.db!.createTable(this.tableName, records);
       }
     }, `upsertSkill(${skill.id})`);
+
+    await this.upsertSkillSections(skill);
+  }
+
+  private async getSectionsTable(): Promise<lancedb.Table | null> {
+    if (!this.db) return null;
+    const names = await this.db.tableNames();
+    if (names.includes(this.sectionsTableName)) {
+      return this.db.openTable(this.sectionsTableName);
+    }
+    return null;
+  }
+
+  /**
+   * Indexes `## ` section chunks for a skill into `skill_sections` with `skill_id` metadata
+   * so retrieval can filter by parent skill and stay within token caps (Section 7).
+   */
+  async upsertSkillSections(
+    skill: Skill,
+    extraBlocks: Array<{ title: string; content: string }> = [],
+  ): Promise<void> {
+    if (!this.db) return;
+
+    const existingTable = await this.getSectionsTable();
+    if (existingTable) {
+      const safeId = skill.id.replace(/'/g, "''");
+      await this.withRetry(
+        () => existingTable.delete(`skill_id = '${safeId}'`),
+        `deleteSkillSections(${skill.id})`,
+      );
+    }
+
+    const sections = [
+      ...splitMarkdownSections(skill.prompt),
+      ...extraBlocks,
+    ].filter((s) => s.content.trim().length > 0);
+    if (sections.length === 0) return;
+
+    const sectionRecords: Array<Record<string, unknown>> = [];
+    for (let i = 0; i < sections.length; i++) {
+      const sec = sections[i];
+      const vector = await this.embedText(`${skill.name} — ${sec.title}\n${sec.content}`);
+      sectionRecords.push({
+        id: `${skill.id}::sec::${i}`,
+        skill_id: skill.id,
+        section_title: sec.title,
+        content: sec.content,
+        enabled: skill.enabled,
+        embed_model: this.embedModel,
+        vector,
+      });
+    }
+
+    await this.withRetry(async () => {
+      const secTable = await this.getSectionsTable();
+      if (secTable) {
+        await secTable.add(sectionRecords);
+      } else {
+        await this.db!.createTable(this.sectionsTableName, sectionRecords);
+      }
+    }, `upsertSkillSections(${skill.id})`);
+  }
+
+  /**
+   * Searches section-level skill chunks with optional `skillId` metadata filter,
+   * enforcing a token cap (~1,500 tokens default) and logging injected chunk IDs.
+   */
+  async searchSections(
+    query: string,
+    options: { skillId?: string; topK?: number; maxTokens?: number } = {},
+  ): Promise<SkillSectionSearchResult> {
+    const table = await this.getSectionsTable();
+    if (!table) {
+      return { chunks: [], totalChars: 0, estimatedTokens: 0 };
+    }
+
+    const topK = options.topK ?? 4;
+    const maxTokens = options.maxTokens ?? 1500;
+    const maxChars = maxTokens * CHARS_PER_TOKEN_ESTIMATE;
+    const queryVector = await this.embedText(query);
+
+    let searchBuilder = table
+      .vectorSearch(queryVector)
+      .distanceType('cosine');
+
+    if (options.skillId) {
+      const safeId = options.skillId.replace(/'/g, "''");
+      searchBuilder = searchBuilder.where(
+        `enabled = true AND skill_id = '${safeId}'`,
+      );
+    } else {
+      searchBuilder = searchBuilder.where('enabled = true');
+    }
+
+    const raw = await searchBuilder.limit(Math.max(topK * 2, 6)).toArray();
+    const chunks: SkillSectionChunk[] = [];
+    let totalChars = 0;
+
+    for (const row of raw) {
+      const content = String(row.content || '');
+      if (!content) continue;
+      if (totalChars + content.length > maxChars && chunks.length > 0) {
+        break;
+      }
+      const trimmedContent =
+        content.length > maxChars ? content.slice(0, maxChars) : content;
+      const distance = Number(row._distance ?? 1);
+      const score = Math.max(0, Math.min(1, 1 - distance));
+      chunks.push({
+        id: String(row.id),
+        skillId: String(row.skill_id),
+        sectionTitle: String(row.section_title || ''),
+        content: trimmedContent,
+        score,
+      });
+      totalChars += trimmedContent.length;
+      if (chunks.length >= topK) break;
+    }
+
+    const estimatedTokens = Math.ceil(totalChars / CHARS_PER_TOKEN_ESTIMATE);
+    this.logger.log(
+      `Injected skill chunks [${chunks.map((c) => c.id).join(', ') || 'none'}] (~${estimatedTokens} tokens)`,
+    );
+
+    return { chunks, totalChars, estimatedTokens };
   }
 
   async deleteSkill(skillId: string): Promise<void> {
-    const table = await this.getTable();
-    if (!table) return;
-
     const safeId = skillId.replace(/'/g, "''");
-    await this.withRetry(
-      () => table.delete(`skill_id = '${safeId}'`),
-      `deleteSkill(${skillId})`,
-    );
+    const table = await this.getTable();
+    if (table) {
+      await this.withRetry(
+        () => table.delete(`skill_id = '${safeId}'`),
+        `deleteSkill(${skillId})`,
+      );
+    }
+    const secTable = await this.getSectionsTable();
+    if (secTable) {
+      await this.withRetry(
+        () => secTable.delete(`skill_id = '${safeId}'`),
+        `deleteSkillSections(${skillId})`,
+      );
+    }
   }
 
   async search(query: string, topK = 5): Promise<SkillSearchResult[]> {

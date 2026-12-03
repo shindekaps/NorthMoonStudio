@@ -21,8 +21,16 @@ export class SkillsFilesController {
         : undefined);
 
     const file = this.outputFilesService.getFileForUser(id, requesterId);
+    const isInlineHtml =
+      file.mime.startsWith('text/html') && req.query?.inline === '1';
     const disposition =
-      file.mime === 'application/pdf' ? 'inline' : 'attachment';
+      file.mime === 'application/pdf' || isInlineHtml ? 'inline' : 'attachment';
+    if (isInlineHtml) {
+      res.setHeader(
+        'Content-Security-Policy',
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:;",
+      );
+    }
     res.setHeader('Content-Type', file.mime);
     res.setHeader(
       'Content-Disposition',

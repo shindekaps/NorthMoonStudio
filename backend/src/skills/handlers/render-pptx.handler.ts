@@ -108,6 +108,7 @@ export class RenderPptxHandler implements SkillOutputHandler {
       url: `/api/files/${stored.id}`,
       mime: stored.mime,
       fileName: stored.fileName,
+      sizeBytes: stored.sizeBytes ?? output.length,
     };
   }
 }

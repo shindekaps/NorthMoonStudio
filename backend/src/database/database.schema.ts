@@ -88,7 +88,62 @@ export function initializeDatabaseSchema(db: Database.Database): void {
       corrected_answer TEXT,
       comment TEXT,
       approved_for_training INTEGER NOT NULL DEFAULT 0,
-      contains_sensitive INTEGER NOT NULL DEFAULT 0
+      contains_sensitive INTEGER NOT NULL DEFAULT 0,
+      skill_id TEXT,
+      injected_chunks TEXT
+    );
+  `);
+
+  const fbCols = db.prepare('PRAGMA table_info(feedback)').all() as Array<{ name: string }>;
+  const fbColNames = new Set(fbCols.map((c) => c.name));
+  if (!fbColNames.has('skill_id')) {
+    db.exec('ALTER TABLE feedback ADD COLUMN skill_id TEXT');
+  }
+  if (!fbColNames.has('injected_chunks')) {
+    db.exec('ALTER TABLE feedback ADD COLUMN injected_chunks TEXT');
+  }
+
+  // 5b. UI / design preferences (remembers preferred navigation style & palette across sessions)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS ui_preferences (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `);
+
+  // 6. Pipeline runs table (tracks plan, per-unit status, retries, token counts)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS pipeline_runs (
+      id TEXT PRIMARY KEY,
+      conversation_id TEXT,
+      skill_id TEXT NOT NULL,
+      document_type TEXT,
+      plan_json TEXT,
+      units_json TEXT,
+      status TEXT NOT NULL,
+      retries INTEGER NOT NULL DEFAULT 0,
+      prompt_tokens INTEGER NOT NULL DEFAULT 0,
+      output_tokens INTEGER NOT NULL DEFAULT 0,
+      duration_ms INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `);
+
+  // 7. Artifacts table (generated HTML prototypes and compiled PDF/DOCX/PPTX files)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS artifacts (
+      id TEXT PRIMARY KEY,
+      conversation_id TEXT,
+      message_id TEXT,
+      kind TEXT NOT NULL,
+      name TEXT NOT NULL,
+      path TEXT NOT NULL,
+      mime TEXT NOT NULL,
+      size INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'ready',
+      opened_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
   `);
 }

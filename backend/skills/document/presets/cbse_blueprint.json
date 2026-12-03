@@ -1,0 +1,33 @@
+{
+  "defaultTotalMarks": 30,
+  "defaultDuration": "1 Hour",
+  "blueprints": {
+    "30": {
+      "duration": "1 Hour",
+      "sections": [
+        { "id": "A", "name": "Objective Type", "count": 6, "marksEach": 1, "total": 6 },
+        { "id": "B", "name": "Very Short Answer", "count": 4, "marksEach": 2, "total": 8 },
+        { "id": "C", "name": "Short Answer", "count": 3, "marksEach": 3, "total": 9 },
+        { "id": "D", "name": "Long Answer & Case-Based", "items": [{ "marks": 4, "hasOr": true }, { "marks": 3, "caseBased": true }], "total": 7 }
+      ]
+    },
+    "60": {
+      "duration": "2 Hours",
+      "sections": [
+        { "id": "A", "name": "Objective Type", "count": 12, "marksEach": 1, "total": 12 },
+        { "id": "B", "name": "Very Short Answer", "count": 6, "marksEach": 2, "total": 12 },
+        { "id": "C", "name": "Short Answer", "count": 6, "marksEach": 3, "total": 18, "minOr": 1 },
+        { "id": "D", "name": "Long Answer & Case-Based", "items": [{ "marks": 5, "hasOr": true }, { "marks": 5, "hasOr": true }, { "marks": 4, "caseBased": true }, { "marks": 4, "caseBased": true }], "total": 18 }
+      ]
+    },
+    "100": {
+      "duration": "3 Hours",
+      "sections": [
+        { "id": "A", "name": "Objective Type", "count": 20, "marksEach": 1, "total": 20 },
+        { "id": "B", "name": "Very Short Answer", "count": 10, "marksEach": 2, "total": 20, "minOr": 2 },
+        { "id": "C", "name": "Short Answer", "count": 10, "marksEach": 3, "total": 30, "minOr": 2 },
+        { "id": "D", "name": "Long Answer & Case-Based", "items": [{ "marks": 5, "hasOr": true }, { "marks": 5, "hasOr": true }, { "marks": 5, "hasOr": true }, { "marks": 5, "hasOr": true }, { "marks": 5, "caseBased": true }, { "marks": 5, "caseBased": true }], "total": 30 }
+      ]
+    }
+  }
+}

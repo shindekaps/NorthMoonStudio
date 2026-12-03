@@ -4,7 +4,7 @@ import { PdfGenerationService } from '../pdf-generation/pdf-generation.service';
 import { ImageGenerationService } from './image-generation.service';
 import { OllamaService } from '../ollama/ollama.service';
 import { GpuPriority } from '../ollama/gpu-scheduler.service';
-import { MODEL_ROLES } from '../ollama/model-roles.config';
+import { MODEL_ROLES, ROLE_OPTIONS } from '../ollama/model-roles.config';
 import type { OllamaToolDefinition } from '../ollama/ollama.types';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -220,8 +220,11 @@ export class ToolsService {
           const code = await this.ollamaService.complete({
             model: MODEL_ROLES.coder,
             priority: GpuPriority.TOOL,
-            temperature: 0.2,
-            numPredict: 4096,
+            temperature: ROLE_OPTIONS.coder.temperature,
+            numCtx: ROLE_OPTIONS.coder.num_ctx,
+            numPredict: ROLE_OPTIONS.coder.num_predict,
+            repeatPenalty: ROLE_OPTIONS.coder.repeat_penalty,
+            think: ROLE_OPTIONS.coder.think,
             label: 'write_code',
             timeoutMs: 180_000,
             messages: [

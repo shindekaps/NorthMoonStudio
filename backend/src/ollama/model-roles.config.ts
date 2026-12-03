@@ -21,6 +21,25 @@ export const MODEL_ROLES = {
 
 export type ModelRole = keyof typeof MODEL_ROLES;
 
+export interface RoleCallOptions {
+  num_ctx: number;
+  temperature: number;
+  num_predict?: number;
+  repeat_penalty?: number;
+  think?: boolean;
+}
+
+/**
+ * Default per-role inference options so every Ollama call gets explicit
+ * context, output limits, temperature, repeat penalty, and thinking settings.
+ */
+export const ROLE_OPTIONS = {
+  router: { num_ctx: 4096, temperature: 0, num_predict: 128, repeat_penalty: 1.0, think: false },
+  chat: { num_ctx: 16384, temperature: 0.3, num_predict: 4096, repeat_penalty: 1.05, think: false },
+  coder: { num_ctx: 16384, temperature: 0.2, num_predict: 8192, repeat_penalty: 1.0, think: false },
+  vision: { num_ctx: 8192, temperature: 0.1, num_predict: 800, repeat_penalty: 1.0, think: false },
+} as const satisfies Record<'router' | 'chat' | 'coder' | 'vision', RoleCallOptions>;
+
 /** Returns true if the given model name is an always-on CPU embedding/reranker model. */
 export function isCpuResidentModel(modelName: string): boolean {
   const lower = modelName.toLowerCase();

@@ -1,19 +1,41 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { Response } from 'express';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { OllamaService, type OllamaChatMessage } from '../ollama/ollama.service';
 import { GpuPriority } from '../ollama/gpu-scheduler.service';
-import { MODEL_ROLES } from '../ollama/model-roles.config';
+import { MODEL_ROLES, ROLE_OPTIONS } from '../ollama/model-roles.config';
+import { ArtifactsService } from '../documents/artifacts.service';
 import { DocumentsService } from '../documents/documents.service';
+import { OutputFilesService } from '../skills/handlers/output-files.service';
 import { MemoryService } from '../memory/memory.service';
 import { ToolsService } from '../tools/tools.service';
-import { SkillRouterService } from '../skills/skill-router.service';
+import {
+  SkillRouterService,
+  type DocumentTypeHint,
+  type RouteIntent,
+  type SkillRouteResult,
+} from '../skills/skill-router.service';
 import { SkillSyncService } from '../skills/skill-sync.service';
+import { PipelineRunnerService } from '../skills/pipeline/pipeline-runner.service';
 import { OutputHandlerRegistry } from '../skills/handlers/output-handler.registry';
 import { OutputValidationError } from '../skills/handlers/output-validator';
-import type { Skill } from '../skills/skills.types';
+import type { HandlerResult } from '../skills/handlers/output-handler.types';
+import {
+  detectHtmlArtifact,
+  detectRequestedPostAction,
+  isAmbiguousDocumentOfferCandidate,
+  isFollowUpDocumentConversion,
+  type ResolvedDocumentIntent,
+} from '../skills/output-routing';
+import type { Skill, SkillPostAction } from '../skills/skills.types';
 import { ConversationsService } from './conversations.service';
 import { AttachmentExtractorService } from './attachment-extractor.service';
-import type { ConversationDto, StreamChatDto } from './chat.types';
+import type {
+  ConversationDto,
+  GeneratedAttachmentDto,
+  StreamChatDto,
+} from './chat.types';
 
 export type {
   ChatAttachmentDto,
@@ -42,6 +64,9 @@ export class ChatService {
     private readonly skillRouter: SkillRouterService,
     private readonly skillSync: SkillSyncService,
     private readonly outputHandlers: OutputHandlerRegistry,
+    private readonly pipelineRunner: PipelineRunnerService,
+    private readonly artifactsService: ArtifactsService,
+    private readonly outputFilesService: OutputFilesService,
   ) {}
 
   getConversations(): ConversationDto[] {
@@ -120,16 +145,46 @@ export class ChatService {
     const priorHistory = this.conversationsService.getMessageHistory(convId);
     const hasAttachments = attachedImages.length > 0 || attachedTextContexts.length > 0;
     const cleanUserQuery = dto.message.replace(/^\/pdf\b/i, '').trim() || dto.message;
+    this.memoryService.rememberPreferencesFromMessage(cleanUserQuery);
     const attachmentNames = (dto.attachments || []).map((a) => a.name).filter(Boolean);
     const routerQuery =
       attachmentNames.length > 0
         ? `${cleanUserQuery} [Attached files: ${attachmentNames.join(', ')}]`
         : cleanUserQuery;
 
-    // 3. Run SkillRouter and KB retrieval in parallel
-    const [routeResult, citations] = await Promise.all([
+    // 2b. Fast follow-up conversion ("Make a PDF of the above", "turn that into a doc")
+    if (!dto.imageGeneration && isFollowUpDocumentConversion(cleanUserQuery)) {
+      const previousAssistant = [...priorHistory]
+        .slice(0, -1)
+        .reverse()
+        .find(
+          (m) =>
+            m.role === 'assistant' &&
+            m.content.trim().length > 20 &&
+            !/^###\s+.*\n\nGenerated\s+\w+\s+document\s+using\s+skill/i.test(m.content),
+        );
+      if (previousAssistant) {
+        await this.handleFollowUpDocumentConversion(
+          res,
+          convId,
+          cleanUserQuery,
+          previousAssistant.content,
+          nowStr,
+          dto.message,
+        );
+        return;
+      }
+    }
+
+    // 3. Run SkillRouter, documentIntent check, and KB retrieval in parallel
+    const [routeResult, documentIntent, citations] = await Promise.all([
       dto.imageGeneration
-        ? Promise.resolve({ skillId: 'none', confidence: 0, skill: null })
+        ? Promise.resolve<SkillRouteResult>({
+            skillId: 'none',
+            confidence: 0,
+            skill: null,
+            intent: 'chat',
+          })
         : this.skillRouter.route(
             routerQuery,
             priorHistory.slice(-4, -1).map((m) => ({
@@ -141,12 +196,35 @@ export class ChatService {
                   : m.content,
             })),
           ),
+      dto.imageGeneration
+        ? Promise.resolve<ResolvedDocumentIntent>('no')
+        : this.skillRouter.resolveDocumentIntent(cleanUserQuery),
       this.retrieveKbCitations(dto, cleanUserQuery, priorHistory, hasAttachments, model),
     ]);
 
     let matchedSkill: Skill | null = routeResult.skill;
     if (!matchedSkill && /^\/pdf\b/i.test(dto.message.trim())) {
-      matchedSkill = this.skillSync.getSkill('general_document') ?? null;
+      matchedSkill = this.skillSync.getSkill('document') ?? null;
+    }
+    if (matchedSkill?.id === 'document' && documentIntent === 'yes') {
+      const requestedAction = detectRequestedPostAction(cleanUserQuery);
+      if (
+        routeResult.documentType === 'presentation' ||
+        requestedAction === 'render_pptx'
+      ) {
+        matchedSkill = {
+          ...matchedSkill,
+          output_type: 'json',
+          post_action: 'render_pptx',
+          output: { default: 'chat', on_document_request: 'render_pptx' },
+        };
+      } else if (requestedAction === 'render_docx') {
+        matchedSkill = {
+          ...matchedSkill,
+          post_action: 'render_docx',
+          output: { default: 'chat', on_document_request: 'render_docx' },
+        };
+      }
     }
 
     if (citations.length > 0) {
@@ -156,9 +234,21 @@ export class ChatService {
     const wantsImageGen =
       Boolean(dto.imageGeneration) || matchedSkill?.post_action === 'send_to_comfyui';
 
+    const isHtmlFileSkill = matchedSkill?.output?.default === 'html_file';
+    const resolvedDocPostAction: SkillPostAction =
+      matchedSkill?.output?.on_document_request &&
+      matchedSkill.output.on_document_request !== 'none'
+        ? matchedSkill.output.on_document_request
+        : (matchedSkill?.post_action ?? 'none');
+    const shouldProduceDocumentFile =
+      Boolean(matchedSkill) &&
+      documentIntent === 'yes' &&
+      resolvedDocPostAction !== 'none';
+    const shouldBufferSkillOutput = isHtmlFileSkill || shouldProduceDocumentFile;
+
     if (matchedSkill && !wantsImageGen) {
       this.logger.log(
-        `Matched skill "${matchedSkill.id}" (confidence=${routeResult.confidence.toFixed(2)}, post_action=${matchedSkill.post_action}) for ${convId}`,
+        `Matched skill "${matchedSkill.id}" (confidence=${routeResult.confidence.toFixed(2)}, documentIntent=${documentIntent}, post_action=${resolvedDocPostAction}) for ${convId}`,
       );
     }
 
@@ -183,10 +273,17 @@ export class ChatService {
       hasAttachments,
       attachedImages.length,
       attachedTextContexts,
+      documentIntent,
+      shouldProduceDocumentFile,
+      routeResult.documentType,
     );
 
     // 6. Load ordered conversation history (never storing injected RAG/skill prompts in DB)
-    const activeModel = await this.resolveActiveModel(model, matchedSkill);
+    const activeModel = await this.resolveActiveModel(
+      model,
+      matchedSkill,
+      routeResult.intent,
+    );
     const modelSupportsVision =
       activeModel.toLowerCase().includes('vl') ||
       activeModel.toLowerCase().includes('gemma') ||
@@ -224,30 +321,33 @@ export class ChatService {
           : { role: r.role as 'user' | 'assistant' | 'system', content };
       });
 
-    const hasFilePostAction = Boolean(matchedSkill && matchedSkill.post_action !== 'none');
-
-    // 7. Multi-step execution path for skills with multi_step: true
-    if (matchedSkill?.multi_step && hasFilePostAction) {
-      await this.executeMultiStepSkill(
+    // 7. Multi-step PipelineRunner path for ui_prototype or document (when documentIntent === 'yes')
+    if (matchedSkill?.multi_step && (isHtmlFileSkill || shouldProduceDocumentFile)) {
+      await this.executePipelineSkill({
         res,
         convId,
-        matchedSkill,
-        activeModel,
-        systemPrompt,
-        messages,
-        !hasImageOcr ? attachedImages : [],
+        skill: matchedSkill,
+        cleanUserQuery,
+        rawUserMessage: dto.message,
+        attachedImages: !hasImageOcr ? attachedImages : [],
+        attachedTextContexts,
         citations,
         nowStr,
-        dto.message,
-        routeResult.confidence,
-      );
+        confidence: routeResult.confidence,
+        documentIntent,
+        documentType: routeResult.documentType,
+        requestedPostAction: resolvedDocPostAction,
+      });
       return;
     }
 
     // 8. Standard streaming execution path
     let fullAssistantResponse = '';
     let lastProgressUpdate = 0;
+    let htmlBufferingDecided = shouldBufferSkillOutput;
+    let bufferingPotentialHtml = shouldBufferSkillOutput;
     const executedTools: any[] = [];
+    const generatedAttachments: GeneratedAttachmentDto[] = [];
     const useTools =
       !matchedSkill && citations.length === 0 && attachedTextContexts.length === 0;
     const statusMessage = matchedSkill
@@ -255,15 +355,23 @@ export class ChatService {
       : 'Thinking...';
 
     this.logger.log(
-      `Streaming chat completion with model=${activeModel} skill=${matchedSkill?.id ?? 'none'} for ${convId} (tools=${useTools})...`,
+      `Streaming chat completion with model=${activeModel} skill=${matchedSkill?.id ?? 'none'} documentIntent=${documentIntent} for ${convId} (tools=${useTools})...`,
     );
     this.sendSse(res, { type: 'status', message: statusMessage });
+
+    const isCoderCall =
+      activeModel === MODEL_ROLES.coder || matchedSkill?.output_type === 'html';
+    const streamRoleOpts = isCoderCall ? ROLE_OPTIONS.coder : ROLE_OPTIONS.chat;
 
     await this.ollamaService.streamChat({
       model: activeModel,
       messages,
       systemPrompt,
-      temperature: dto.temperature ?? 0.7,
+      temperature: dto.temperature ?? (isCoderCall ? ROLE_OPTIONS.coder.temperature : 0.7),
+      numCtx: streamRoleOpts.num_ctx,
+      numPredict: streamRoleOpts.num_predict,
+      repeatPenalty: streamRoleOpts.repeat_penalty,
+      think: streamRoleOpts.think,
       tools: useTools
         ? this.toolsService.getToolDefinitions({
             includeDocumentSearch: false,
@@ -300,19 +408,50 @@ export class ChatService {
       },
       onChunk: (chunk: string) => {
         fullAssistantResponse += chunk;
-        if (!hasFilePostAction) {
+        if (shouldBufferSkillOutput) {
+          if (matchedSkill && Date.now() - lastProgressUpdate > 1500) {
+            lastProgressUpdate = Date.now();
+            this.sendSse(res, {
+              type: 'status',
+              message: `Generating ${matchedSkill.name} (${fullAssistantResponse.length} chars)...`,
+            });
+          }
+          return;
+        }
+
+        if (!htmlBufferingDecided) {
+          const lead = fullAssistantResponse.trimStart();
+          if (lead.length > 0) {
+            const mightBeHtml =
+              lead.startsWith('<') || /^```html\b/i.test(lead);
+            if (!mightBeHtml && lead.length >= 12) {
+              htmlBufferingDecided = true;
+              bufferingPotentialHtml = false;
+              this.sendSse(res, { type: 'chunk', delta: fullAssistantResponse });
+              return;
+            }
+            if (mightBeHtml) {
+              // Keep buffering until we know whether it's a >30-line HTML artifact or short snippet
+              bufferingPotentialHtml = true;
+              if (lead.length >= 24 && !/^(<!doctype|<html|<section\b[^>]*data-screen|```html)/i.test(lead)) {
+                htmlBufferingDecided = true;
+                bufferingPotentialHtml = false;
+                this.sendSse(res, { type: 'chunk', delta: fullAssistantResponse });
+              }
+              return;
+            }
+            return;
+          }
+          return;
+        }
+
+        if (!bufferingPotentialHtml) {
           this.sendSse(res, { type: 'chunk', delta: chunk });
-        } else if (matchedSkill && Date.now() - lastProgressUpdate > 1500) {
-          lastProgressUpdate = Date.now();
-          this.sendSse(res, {
-            type: 'status',
-            message: `Generating ${matchedSkill.name} (${fullAssistantResponse.length} chars)...`,
-          });
         }
       },
       onDone: async () => {
-        if (matchedSkill && hasFilePostAction && fullAssistantResponse.trim()) {
-          fullAssistantResponse = await this.runSkillPostAction(
+        if (matchedSkill && shouldBufferSkillOutput && fullAssistantResponse.trim()) {
+          const post = await this.runSkillPostAction(
             res,
             matchedSkill,
             activeModel,
@@ -321,16 +460,70 @@ export class ChatService {
             fullAssistantResponse,
             executedTools,
             routeResult.confidence,
+            documentIntent,
+            convId,
           );
+          fullAssistantResponse = post.content;
+          if (post.attachment) {
+            generatedAttachments.push(post.attachment);
+          }
+        } else {
+          const htmlArtifact = detectHtmlArtifact(fullAssistantResponse, matchedSkill);
+          if (htmlArtifact.isArtifact) {
+            const saved = this.outputHandlers.saveHtmlArtifact(
+              htmlArtifact.html,
+              matchedSkill?.name || 'UI Prototype',
+            );
+            const attachment = this.toGeneratedAttachment(
+              saved,
+              'html',
+              matchedSkill?.name || 'UI Prototype',
+              convId,
+            );
+            generatedAttachments.push(attachment);
+            this.sendSse(res, { type: 'attachment', attachment });
+
+            const toolCard = {
+              id: `tool-${Date.now()}-${executedTools.length}`,
+              toolName: matchedSkill ? `skill:${matchedSkill.id}` : 'html_artifact',
+              status: 'done',
+              duration: '0.00 s',
+              args: { kind: 'html' },
+              result: `Generated ${attachment.name}`,
+            };
+            executedTools.push(toolCard);
+            this.sendSse(res, { type: 'tool_call', tool: toolCard });
+
+            const summary = `Generated interactive HTML preview for **${attachment.name}**. Click the file card below to open it in the side panel.`;
+            fullAssistantResponse = summary;
+            this.sendSse(res, { type: 'chunk', delta: summary });
+          } else {
+            if (bufferingPotentialHtml && fullAssistantResponse) {
+              this.sendSse(res, { type: 'chunk', delta: fullAssistantResponse });
+            }
+            if (
+              documentIntent === 'no' &&
+              !isHtmlFileSkill &&
+              isAmbiguousDocumentOfferCandidate(cleanUserQuery)
+            ) {
+              const offer = '\n\nI can turn this into a document if you\'d like.';
+              fullAssistantResponse += offer;
+              this.sendSse(res, { type: 'chunk', delta: offer });
+            }
+          }
         }
 
         const assistantMsgId = `msg-${Date.now() + 1}`;
+        for (const att of generatedAttachments) {
+          this.artifactsService.linkMessage(att.id, assistantMsgId);
+        }
         this.conversationsService.saveMessage({
           id: assistantMsgId,
           conversationId: convId,
           role: 'assistant',
           content: fullAssistantResponse,
           timestamp: nowStr,
+          attachments: generatedAttachments.length > 0 ? generatedAttachments : undefined,
           citations,
           toolCalls: executedTools.length > 0 ? executedTools : undefined,
         });
@@ -387,6 +580,31 @@ export class ChatService {
     return probe.decision === 'rag' ? probe.citations : [];
   }
 
+  private loadBaseSystemPrompt(): string {
+    const candidates = [
+      path.resolve(process.cwd(), 'prompts', 'base.system.md'),
+      path.resolve(process.cwd(), 'backend', 'prompts', 'base.system.md'),
+    ];
+    for (const p of candidates) {
+      if (fs.existsSync(p)) {
+        return fs.readFileSync(p, 'utf8').trim();
+      }
+    }
+    return 'You are NorthMoon Studio, a private engineering & design assistant.';
+  }
+
+  private loadDocumentTypeHint(docType?: DocumentTypeHint): string | null {
+    if (!docType) return null;
+    const hintPath = path.join(
+      this.skillSync.skillsDir,
+      'document',
+      'types',
+      `${docType}.md`,
+    );
+    if (!fs.existsSync(hintPath)) return null;
+    return fs.readFileSync(hintPath, 'utf8').trim();
+  }
+
   private buildSystemPrompt(
     overrideSystemPrompt: string | undefined,
     matchedSkill: Skill | null,
@@ -394,12 +612,22 @@ export class ChatService {
     hasAttachments: boolean,
     attachedImageCount: number,
     attachedTextContexts: string[],
+    documentIntent: ResolvedDocumentIntent = 'no',
+    shouldProduceDocumentFile = false,
+    documentType?: DocumentTypeHint,
   ): string {
     const activeRules = this.memoryService.getActiveRules();
     let prompt =
       matchedSkill?.prompt ||
       overrideSystemPrompt ||
-      'You are NorthMoon Studio, a private engineering & design assistant.';
+      this.loadBaseSystemPrompt();
+
+    if (matchedSkill?.id === 'document' && documentType) {
+      const hint = this.loadDocumentTypeHint(documentType);
+      if (hint) {
+        prompt += `\n\nDocument Type Hint (${documentType}):\n${hint}`;
+      }
+    }
 
     if (activeRules.length > 0) {
       prompt += `\n\nUser Preferences:\n- ${activeRules.join('\n- ')}`;
@@ -418,8 +646,16 @@ export class ChatService {
       prompt += `\n\nAttached File Context for this message (answer STRICTLY using ONLY the topics, facts, and content below; do NOT invent outside topics or repeat sections):\n${attachedTextContexts.join('\n\n')}`;
     }
 
-    if (matchedSkill && matchedSkill.post_action !== 'none') {
+    if (matchedSkill && shouldProduceDocumentFile) {
       prompt += `\n\nOutput Runtime Note: A backend compiler automatically converts your output into the final downloadable file (${matchedSkill.post_action}). Output the COMPLETE ${matchedSkill.output_type.toUpperCase()} document content directly. NEVER output a download link, file summary, conversational intro, closing remarks, or instructions on converting to PDF.`;
+    } else if (
+      matchedSkill &&
+      matchedSkill.output?.default === 'chat' &&
+      documentIntent === 'no' &&
+      matchedSkill.post_action !== 'none' &&
+      matchedSkill.post_action !== 'send_to_comfyui'
+    ) {
+      prompt += `\n\nOutput Routing Note: The user did NOT request a downloadable document file. Answer directly in chat using clean, readable Markdown. Do NOT wrap your response in <!DOCTYPE>/<html>/<section> tags, raw JSON presentation wrappers, or file-download instructions.`;
     }
 
     return prompt;
@@ -428,14 +664,21 @@ export class ChatService {
   private async resolveActiveModel(
     requestedModel: string,
     skill: Skill | null,
+    intent?: RouteIntent,
   ): Promise<string> {
-    if (!skill?.model || skill.model === requestedModel) {
+    const targetModel =
+      skill?.model ||
+      (!skill && intent === 'code' && requestedModel === MODEL_ROLES.chat
+        ? MODEL_ROLES.coder
+        : undefined);
+
+    if (!targetModel || targetModel === requestedModel) {
       return requestedModel;
     }
     try {
       const { models } = await this.ollamaService.listModels();
-      if (models.some((m) => m.id === skill.model)) {
-        return skill.model;
+      if (models.some((m) => m.id === targetModel)) {
+        return targetModel;
       }
     } catch {
       // Fallback to requestedModel if model list check fails
@@ -443,149 +686,190 @@ export class ChatService {
     return requestedModel;
   }
 
-  private async executeMultiStepSkill(
-    res: Response,
-    convId: string,
-    skill: Skill,
-    activeModel: string,
-    systemPrompt: string,
-    messages: OllamaChatMessage[],
-    attachedImages: string[],
-    citations: Awaited<ReturnType<DocumentsService['search']>>,
-    nowStr: string,
-    rawUserMessage: string,
-    confidence: number,
-  ): Promise<void> {
-    const executedTools: any[] = [];
-    let effectiveSystemPrompt = systemPrompt;
+  private async executePipelineSkill(params: {
+    res: Response;
+    convId: string;
+    skill: Skill;
+    cleanUserQuery: string;
+    rawUserMessage: string;
+    attachedImages: string[];
+    attachedTextContexts: string[];
+    citations: Awaited<ReturnType<DocumentsService['search']>>;
+    nowStr: string;
+    confidence: number;
+    documentIntent: ResolvedDocumentIntent;
+    documentType?: DocumentTypeHint;
+    requestedPostAction: SkillPostAction;
+  }): Promise<void> {
+    const {
+      res,
+      convId,
+      skill,
+      cleanUserQuery,
+      rawUserMessage,
+      attachedImages,
+      attachedTextContexts,
+      citations,
+      nowStr,
+      confidence,
+      documentIntent,
+      documentType,
+      requestedPostAction,
+    } = params;
 
-    // Ensure syllabus/document images are always transcribed via Vision OCR before multi-step generation
+    const contextParts: string[] = [];
+    if (citations.length > 0) {
+      contextParts.push(citations.map((c) => `- ${c.excerpt}`).join('\n'));
+    }
+    if (attachedTextContexts.length > 0) {
+      contextParts.push(attachedTextContexts.join('\n\n'));
+    }
     if (attachedImages.length > 0) {
       this.sendSse(res, {
         type: 'status',
         message: `Reading ${attachedImages.length} attached image(s) with Vision OCR...`,
       });
-      const visionTranscripts = await Promise.all(
+      const transcripts = await Promise.all(
         attachedImages.map((img) =>
           this.ollamaService.extractTextFromImage(img).catch(() => ''),
         ),
       );
-      const validTranscripts = visionTranscripts.filter((t) => Boolean(t?.trim()));
-      if (validTranscripts.length > 0) {
-        effectiveSystemPrompt += `\n\n[Attached Image Vision Transcript (use ONLY the topics/content extracted here)]:\n${validTranscripts.join('\n---\n')}`;
+      const valid = transcripts.filter((t) => Boolean(t?.trim()));
+      if (valid.length > 0) {
+        contextParts.push(valid.join('\n---\n'));
       }
     }
+
+    const isHtmlFileSkill = skill.output?.default === 'html_file';
+    const pendingAttId = `att-${Date.now()}`;
+    const pendingKind: GeneratedAttachmentDto['kind'] = isHtmlFileSkill
+      ? 'html'
+      : requestedPostAction === 'render_pptx'
+        ? 'pptx'
+        : requestedPostAction === 'render_docx'
+          ? 'docx'
+          : 'pdf';
 
     this.sendSse(res, {
-      type: 'status',
-      message: `Planning ${skill.name} sections...`,
+      type: 'attachment',
+      attachment: {
+        id: pendingAttId,
+        kind: pendingKind,
+        name: `${skill.id}.${pendingKind}`,
+        mime: isHtmlFileSkill ? 'text/html; charset=utf-8' : 'application/octet-stream',
+        size: 0,
+        status: 'generating',
+        progress: { done: 0, total: 1 },
+      } satisfies GeneratedAttachmentDto,
     });
 
-    const lastUserContent = messages[messages.length - 1]?.content || rawUserMessage;
-    let combinedOutput = '';
+    const runResult = await this.pipelineRunner.run({
+      skill,
+      userQuery: cleanUserQuery,
+      contextText: contextParts.join('\n\n'),
+      conversationId: convId,
+      documentType,
+      requestedPostAction,
+      preferredNavigation: this.memoryService.getPreferredNavigation() ?? undefined,
+      preferredPalette: this.memoryService.getPreferredPalette() ?? undefined,
+      onProgress: (ev) => {
+        this.sendSse(res, { type: 'status', message: ev.message });
+        this.sendSse(res, {
+          type: 'attachment',
+          attachment: {
+            id: pendingAttId,
+            kind: pendingKind,
+            name: `${skill.id}.${pendingKind}`,
+            mime: isHtmlFileSkill ? 'text/html; charset=utf-8' : 'application/octet-stream',
+            size: 0,
+            status: 'generating',
+            progress: { done: ev.done, total: Math.max(ev.total, 1) },
+          } satisfies GeneratedAttachmentDto,
+        });
+      },
+    });
+
+    const runtimeSkill: Skill = {
+      ...skill,
+      output_type: runResult.outputType,
+      post_action: runResult.postAction,
+      output: {
+        default: isHtmlFileSkill ? 'html_file' : 'chat',
+        on_document_request: runResult.postAction,
+      },
+    };
+
+    const startedAt = Date.now();
+    const executedTools: any[] = [];
+    const attachments: GeneratedAttachmentDto[] = [];
+    let finalText = '';
 
     try {
-      const outlineRaw = await this.ollamaService.complete({
-        model: activeModel,
-        format: 'json',
-        temperature: 0.2,
-        numPredict: 3072,
-        priority: GpuPriority.INTERACTIVE,
-        label: `skill-outline:${skill.id}`,
-        messages: [
-          {
-            role: 'system',
-            content: `${effectiveSystemPrompt}\n\nFirst, plan the document into 3 to 6 balanced parts (including any cover page/header in Part 1) grounded in the provided context. Return compact JSON ONLY (NO HTML inside the JSON): {"sections": [{"title": "<part title>", "instructions": "<concise 1-2 sentence scope of sections/items to cover>"}]}`,
-          },
-          { role: 'user', content: lastUserContent },
-        ],
+      const result = await this.outputHandlers.execute(runResult.content, runtimeSkill, {
+        documentIntent,
+        title: runResult.title,
+        theme: runResult.theme,
+        tokensCss: runResult.tokensCss,
       });
 
-      const cleanedOutline = outlineRaw
-        .trim()
-        .replace(/^```json\s*/i, '')
-        .replace(/^```\s*/i, '')
-        .replace(/\s*```$/i, '')
-        .trim();
+      if (result.type === 'file' && result.url) {
+        const kind = this.kindFromFileName(result.fileName);
+        const readyAtt = this.toGeneratedAttachment(result, kind, runResult.title, convId);
+        attachments.push(readyAtt);
+        this.sendSse(res, { type: 'attachment', attachment: readyAtt });
 
-      const outline = JSON.parse(cleanedOutline) as {
-        preamble?: string;
-        sections?: Array<{ title: string; instructions: string }>;
-      };
+        const durationSec = ((Date.now() - startedAt + runResult.durationMs) / 1000).toFixed(2);
+        const toolCard = {
+          id: `tool-${Date.now()}-0`,
+          toolName:
+            runResult.postAction === 'render_pdf'
+              ? 'generate_pdf'
+              : `skill:${skill.id}`,
+          status: 'done',
+          duration: `${durationSec} s`,
+          args: {
+            skillId: skill.id,
+            runId: runResult.runId,
+            units: runResult.units.length,
+            retries: runResult.retries,
+            confidence,
+          },
+          result: `Generated ${readyAtt.name}`,
+          ...(runResult.postAction === 'render_pdf'
+            ? { pdfUrl: readyAtt.url, filename: readyAtt.name }
+            : {}),
+        };
+        executedTools.push(toolCard);
+        this.sendSse(res, { type: 'tool_call', tool: toolCard });
 
-      if (Array.isArray(outline.sections) && outline.sections.length > 0) {
-        const parts: string[] = [];
-        if (outline.preamble?.trim()) {
-          parts.push(outline.preamble.trim());
-        }
-
-        for (let i = 0; i < outline.sections.length; i++) {
-          const sec = outline.sections[i];
-          this.sendSse(res, {
-            type: 'status',
-            message: `Generating ${skill.name} (${i + 1}/${outline.sections.length}: ${sec.title})...`,
-          });
-
-          const sectionText = await this.ollamaService.complete({
-            model: activeModel,
-            temperature: 0.4,
-            numPredict: 4096,
-            priority: GpuPriority.INTERACTIVE,
-            label: `skill-section:${skill.id}:${i + 1}`,
-            messages: [
-              { role: 'system', content: effectiveSystemPrompt },
-              {
-                role: 'user',
-                content: `${lastUserContent}\n\nGenerate ONLY Part ${i + 1} of ${outline.sections.length} following the exact output format rules (no outer html/body wrappers, no markdown fences, and stay strictly grounded in any provided context/syllabus):\nPart Title: ${sec.title}\nScope: ${sec.instructions}`,
-              },
-            ],
-          });
-
-          parts.push(sectionText.trim());
-        }
-
-        combinedOutput = parts.join('\n\n');
+        const extLabel = (readyAtt.name.split('.').pop() || 'FILE').toUpperCase();
+        const unitSummary = `${runResult.units.length} ${isHtmlFileSkill ? 'screen' : 'section'}${runResult.units.length === 1 ? '' : 's'}`;
+        finalText = isHtmlFileSkill
+          ? `Built interactive **${runResult.title}** prototype (${unitSummary}). Click the file card below to preview or inspect the code.`
+          : `Generated **${runResult.title}** (${extLabel}, ${unitSummary}) using skill \`${skill.id}\`. Click the file card below to preview or download.`;
+        this.sendSse(res, { type: 'chunk', delta: finalText });
+      } else {
+        finalText = result.text ?? runResult.content;
+        this.sendSse(res, { type: 'chunk', delta: finalText });
       }
     } catch (err) {
-      this.logger.warn(
-        `Multi-step outline failed for ${skill.id}, falling back to single pass: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      const msg = err instanceof Error ? err.message : String(err);
+      this.logger.warn(`Pipeline output handler failed for ${skill.id}: ${msg}`);
+      finalText = `Failed to assemble ${skill.name}: ${msg}`;
+      this.sendSse(res, { type: 'chunk', delta: finalText });
     }
-
-    if (!combinedOutput.trim()) {
-      this.sendSse(res, { type: 'status', message: `Running skill: ${skill.name}...` });
-      const textOnlyMessages = messages.map((m) => ({
-        role: m.role,
-        content: m.content,
-      }));
-      combinedOutput = await this.ollamaService.complete({
-        model: activeModel,
-        temperature: 0.5,
-        numPredict: 8192,
-        priority: GpuPriority.INTERACTIVE,
-        label: `skill-single:${skill.id}`,
-        messages: [{ role: 'system', content: effectiveSystemPrompt }, ...textOnlyMessages],
-      });
-    }
-
-    const finalText = await this.runSkillPostAction(
-      res,
-      skill,
-      activeModel,
-      effectiveSystemPrompt,
-      messages,
-      combinedOutput,
-      executedTools,
-      confidence,
-    );
 
     const assistantMsgId = `msg-${Date.now() + 1}`;
+    for (const att of attachments) {
+      this.artifactsService.linkMessage(att.id, assistantMsgId);
+    }
     this.conversationsService.saveMessage({
       id: assistantMsgId,
       conversationId: convId,
       role: 'assistant',
       content: finalText,
       timestamp: nowStr,
+      attachments: attachments.length > 0 ? attachments : undefined,
       citations,
       toolCalls: executedTools.length > 0 ? executedTools : undefined,
     });
@@ -593,8 +877,151 @@ export class ChatService {
     this.sendSse(res, {
       type: 'done',
       messageId: assistantMsgId,
-      skillMeta: { skillId: skill.id, confidence },
+      skillMeta: {
+        skillId: skill.id,
+        confidence,
+        ...(runResult.injectedChunks ? { injectedChunks: runResult.injectedChunks } : {}),
+      },
     });
+    res.end();
+  }
+
+  private toGeneratedAttachment(
+    result: HandlerResult,
+    kind: GeneratedAttachmentDto['kind'],
+    title: string,
+    conversationId?: string,
+  ): GeneratedAttachmentDto {
+    const ext = kind === 'image' ? 'png' : kind;
+    const slug = (title || 'output')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 48) || 'output';
+    const friendlyName = `${slug}.${ext}`;
+
+    if (result.fileName) {
+      try {
+        const stored = this.outputFilesService.getFileForUser(result.fileName);
+        const buffer = fs.readFileSync(stored.filePath);
+        const artifact = this.artifactsService.saveArtifact({
+          conversationId,
+          kind,
+          name: friendlyName,
+          mime: result.mime || stored.mime,
+          buffer,
+        });
+        return {
+          id: artifact.id,
+          kind,
+          name: artifact.name,
+          mime: artifact.mime,
+          size: artifact.size,
+          status: 'ready',
+          url: `/api/artifacts/${artifact.id}/download`,
+          previewUrl: `/api/artifacts/${artifact.id}/preview`,
+          ...(kind === 'html' ? { codeUrl: `/api/artifacts/${artifact.id}/code` } : {}),
+        };
+      } catch {
+        // Fallback to raw OutputFilesService URL if reading/persisting fails
+      }
+    }
+
+    const fileName = result.fileName || friendlyName;
+    return {
+      id: fileName.replace(/\.[^.]+$/, '') || `att-${Date.now()}`,
+      kind,
+      name: fileName,
+      mime: result.mime || 'application/octet-stream',
+      size: result.sizeBytes ?? 0,
+      status: 'ready',
+      url: result.url,
+      previewUrl: result.url,
+    };
+  }
+
+  private kindFromFileName(fileName?: string): GeneratedAttachmentDto['kind'] {
+    const ext = fileName?.split('.').pop()?.toLowerCase();
+    if (ext === 'html') return 'html';
+    if (ext === 'docx') return 'docx';
+    if (ext === 'pptx') return 'pptx';
+    return 'pdf';
+  }
+
+  private async handleFollowUpDocumentConversion(
+    res: Response,
+    convId: string,
+    userQuery: string,
+    previousContent: string,
+    nowStr: string,
+    rawUserMessage: string,
+  ): Promise<void> {
+    const targetAction = detectRequestedPostAction(userQuery);
+    const effectiveAction: SkillPostAction =
+      targetAction === 'render_pptx' ? 'render_pdf' : targetAction;
+    const isHtml = detectHtmlArtifact(previousContent).isFullDocument;
+    const syntheticSkill: Skill = {
+      id: 'follow_up_document',
+      name: 'Document Export',
+      description: 'Converts the previous chat response into a downloadable document.',
+      examples: ['make a pdf of the above'],
+      output_type: isHtml ? 'html' : 'markdown',
+      post_action: effectiveAction,
+      output: { default: 'chat', on_document_request: effectiveAction },
+      template: 'plain',
+      multi_step: false,
+      version: 1,
+      enabled: true,
+      prompt: '',
+      hash: 'follow_up_document',
+    };
+
+    this.sendSse(res, { type: 'status', message: 'Converting previous answer to document...' });
+    const startedAt = Date.now();
+    const result = await this.outputHandlers.execute(previousContent, syntheticSkill, {
+      documentIntent: 'yes',
+      overridePostAction: effectiveAction,
+    });
+    const durationSec = ((Date.now() - startedAt) / 1000).toFixed(2);
+
+    const attachment = this.toGeneratedAttachment(
+      result,
+      this.kindFromFileName(result.fileName),
+      'Document Export',
+      convId,
+    );
+    this.sendSse(res, { type: 'attachment', attachment });
+
+    const toolCard = {
+      id: `tool-${Date.now()}-0`,
+      toolName: effectiveAction === 'render_pdf' ? 'generate_pdf' : effectiveAction,
+      status: 'done',
+      duration: `${durationSec} s`,
+      args: { source: 'previous_message', action: effectiveAction },
+      result: `Generated ${attachment.name}`,
+      ...(effectiveAction === 'render_pdf' && attachment.url
+        ? { pdfUrl: attachment.url, filename: attachment.name }
+        : {}),
+    };
+    this.sendSse(res, { type: 'tool_call', tool: toolCard });
+
+    const extLabel = (attachment.name.split('.').pop() || 'PDF').toUpperCase();
+    const summary = `Converted the previous answer to **${attachment.name}** (${extLabel}). Click the file card below to preview or download.`;
+    this.sendSse(res, { type: 'chunk', delta: summary });
+
+    const assistantMsgId = `msg-${Date.now() + 1}`;
+    this.artifactsService.linkMessage(attachment.id, assistantMsgId);
+    this.conversationsService.saveMessage({
+      id: assistantMsgId,
+      conversationId: convId,
+      role: 'assistant',
+      content: summary,
+      timestamp: nowStr,
+      attachments: [attachment],
+      toolCalls: [toolCard],
+    });
+    this.conversationsService.autoTitleIfNeeded(convId, rawUserMessage);
+    this.sendSse(res, { type: 'done', messageId: assistantMsgId });
     res.end();
   }
 
@@ -607,7 +1034,9 @@ export class ChatService {
     rawOutput: string,
     executedTools: any[],
     confidence: number,
-  ): Promise<string> {
+    documentIntent: ResolvedDocumentIntent = 'yes',
+    conversationId?: string,
+  ): Promise<{ content: string; attachment?: GeneratedAttachmentDto }> {
     this.sendSse(res, {
       type: 'status',
       message: `Compiling ${skill.name} output...`,
@@ -617,9 +1046,12 @@ export class ChatService {
     let candidate = rawOutput;
 
     try {
-      let result;
+      let result: HandlerResult;
       try {
-        result = await this.outputHandlers.execute(candidate, skill);
+        result = await this.outputHandlers.execute(candidate, skill, {
+          documentIntent,
+          title: skill.name,
+        });
       } catch (err) {
         if (
           err instanceof OutputValidationError &&
@@ -636,7 +1068,10 @@ export class ChatService {
             model: activeModel,
             ...(isJson ? { format: 'json' as const } : {}),
             temperature: 0.2,
+            numCtx: 16384,
             numPredict: 8192,
+            repeatPenalty: skill.output_type === 'html' ? 1.0 : 1.05,
+            think: false,
             priority: GpuPriority.INTERACTIVE,
             label: `skill-retry:${skill.id}`,
             messages: [
@@ -651,7 +1086,10 @@ export class ChatService {
               },
             ],
           });
-          result = await this.outputHandlers.execute(candidate, skill);
+          result = await this.outputHandlers.execute(candidate, skill, {
+            documentIntent,
+            title: skill.name,
+          });
         } else {
           throw err;
         }
@@ -659,6 +1097,10 @@ export class ChatService {
 
       if (result.type === 'file' && result.url) {
         const durationSec = ((Date.now() - startedAt) / 1000).toFixed(2);
+        const kind = this.kindFromFileName(result.fileName);
+        const attachment = this.toGeneratedAttachment(result, kind, skill.name, conversationId);
+        this.sendSse(res, { type: 'attachment', attachment });
+
         const toolCard = {
           id: `tool-${Date.now()}-${executedTools.length}`,
           toolName: skill.post_action === 'render_pdf' ? 'generate_pdf' : `skill:${skill.id}`,
@@ -669,35 +1111,29 @@ export class ChatService {
             template: skill.template ?? 'plain',
             confidence,
           },
-          result: `Generated ${result.fileName}`,
+          result: `Generated ${attachment.name}`,
           ...(skill.post_action === 'render_pdf'
-            ? { pdfUrl: result.url, filename: result.fileName }
+            ? { pdfUrl: attachment.url, filename: attachment.name }
             : {}),
         };
         executedTools.push(toolCard);
         this.sendSse(res, { type: 'tool_call', tool: toolCard });
 
-        const extLabel = (result.fileName?.split('.').pop() || 'FILE').toUpperCase();
-        const summary = [
-          `### ${skill.name}`,
-          '',
-          `Generated ${extLabel} document using skill \`${skill.id}\`${skill.template ? ` (template: \`${skill.template}\`)` : ''}.`,
-          '',
-          `📄 **[Download ${extLabel} (${result.fileName})](${result.url})**`,
-        ].join('\n');
+        const extLabel = (attachment.name.split('.').pop() || 'FILE').toUpperCase();
+        const summary = `Generated **${attachment.name}** (${extLabel}) using skill \`${skill.id}\`. Click the file card below to preview or download.`;
 
         this.sendSse(res, { type: 'chunk', delta: summary });
-        return summary;
+        return { content: summary, attachment };
       }
 
       const text = result.text ?? candidate;
       this.sendSse(res, { type: 'chunk', delta: text });
-      return text;
+      return { content: text };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       this.logger.warn(`Skill post-action "${skill.post_action}" failed: ${msg}`);
       this.sendSse(res, { type: 'chunk', delta: rawOutput });
-      return rawOutput;
+      return { content: rawOutput };
     }
   }
 
@@ -714,10 +1150,18 @@ export class ChatService {
       const conv = this.conversationsService.getConversation(convId);
       const lastWithImg = [...(conv?.messages || [])]
         .reverse()
-        .find((m) => m.role === 'user' && m.attachments?.some((a) => a.previewUrl?.startsWith('data:image/')));
-      initImageBase64 = lastWithImg?.attachments?.find((a) =>
-        a.previewUrl?.startsWith('data:image/'),
-      )?.previewUrl;
+        .find(
+          (m) =>
+            m.role === 'user' &&
+            m.attachments?.some(
+              (a) => 'previewUrl' in a && a.previewUrl?.startsWith('data:image/'),
+            ),
+        );
+      const matchedAtt = lastWithImg?.attachments?.find(
+        (a): a is import('./chat.types').StoredAttachmentMeta =>
+          'previewUrl' in a && Boolean(a.previewUrl?.startsWith('data:image/')),
+      );
+      initImageBase64 = matchedAtt?.previewUrl;
     }
     const lowerMsg = userMessage.toLowerCase();
     const denoise =
@@ -784,8 +1228,11 @@ export class ChatService {
       const rewritten = await this.ollamaService.complete({
         model: hasRouter ? MODEL_ROLES.router : model,
         ...(hasRouter ? { numGpu: 0 } : { priority: GpuPriority.TOOL }),
-        temperature: 0,
-        numPredict: 120,
+        temperature: ROLE_OPTIONS.router.temperature,
+        numCtx: ROLE_OPTIONS.router.num_ctx,
+        numPredict: ROLE_OPTIONS.router.num_predict,
+        repeatPenalty: ROLE_OPTIONS.router.repeat_penalty,
+        think: ROLE_OPTIONS.router.think,
         label: 'query-rewrite',
         timeoutMs: 20_000,
         messages: [

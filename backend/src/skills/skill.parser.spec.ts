@@ -129,4 +129,26 @@ post_action: magic
     const skill = parser.parse(VALID_SKILL_MD, { templatesDir: tempDir });
     expect(skill.template).toBe('modern');
   });
+
+  it('parses output routing block and derives post_action when omitted', () => {
+    const withOutput = `---
+id: doc_skill
+name: Document Skill
+description: Generates documents on explicit request.
+examples:
+  - create a report
+output_type: markdown
+output:
+  default: chat
+  on_document_request: render_pdf
+---
+Write clean markdown.
+`;
+    const skill = parser.parse(withOutput);
+    expect(skill.output).toEqual({
+      default: 'chat',
+      on_document_request: 'render_pdf',
+    });
+    expect(skill.post_action).toBe('render_pdf');
+  });
 });

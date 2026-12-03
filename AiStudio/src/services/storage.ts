@@ -1,9 +1,10 @@
-import type {
-  Conversation,
-  DocumentItem,
-  MemoryRule,
-  FeedbackLogItem,
-  AppSettings,
+import {
+  isGeneratedAttachment,
+  type Conversation,
+  type DocumentItem,
+  type MemoryRule,
+  type FeedbackLogItem,
+  type AppSettings,
 } from "../types";
 
 const CONVERSATIONS_KEY = "myai_conversations_v1";
@@ -72,11 +73,17 @@ export const storageService = {
           if (!msg.attachments || msg.attachments.length === 0) return msg;
           return {
             ...msg,
-            attachments: msg.attachments.map(({ base64: _b64, previewUrl, ...rest }) => ({
-              ...rest,
-              base64: "",
-              ...(keepPreviews && previewUrl && previewUrl.length < 65_536 ? { previewUrl } : {}),
-            })),
+            attachments: msg.attachments.map((att) => {
+              if (isGeneratedAttachment(att)) {
+                return att;
+              }
+              const { previewUrl, ...rest } = att;
+              return {
+                ...rest,
+                base64: "",
+                ...(keepPreviews && previewUrl && previewUrl.length < 65_536 ? { previewUrl } : {}),
+              };
+            }),
           };
         }),
       }));

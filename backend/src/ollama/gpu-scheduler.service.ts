@@ -76,6 +76,11 @@ export class GpuSchedulerService {
       this.queue.sort((a, b) =>
         a.priority !== b.priority ? a.priority - b.priority : a.enqueuedAt - b.enqueuedAt,
       );
+      if (this.running || this.queue.length > 1) {
+        this.logger.log(
+          `Queued GPU job '${label}' for '${model}' (priority=${priority}, depth=${this.queue.length})`,
+        );
+      }
       void this.drain();
     });
   }
@@ -87,15 +92,21 @@ export class GpuSchedulerService {
     try {
       while (this.queue.length > 0) {
         const job = this.queue.shift()!;
+        const waitMs = Date.now() - job.enqueuedAt;
+        const remainingDepth = this.queue.length;
         try {
           if (this.activeModel !== job.model) {
             this.logger.log(
-              `GPU switch: '${this.activeModel ?? 'none'}' -> '${job.model}' (${job.label})`,
+              `GPU switch: '${this.activeModel ?? 'none'}' -> '${job.model}' (${job.label}, wait=${waitMs}ms, queueDepth=${remainingDepth})`,
             );
             await this.modelsService.unloadOtherModels(job.model).catch((err) => {
               this.logger.warn(`Failed to unload other GPU models: ${err?.message ?? err}`);
             });
             this.activeModel = job.model;
+          } else {
+            this.logger.log(
+              `GPU job start: '${job.model}' (${job.label}, wait=${waitMs}ms, queueDepth=${remainingDepth})`,
+            );
           }
 
           const result = await job.task();

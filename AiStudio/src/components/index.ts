@@ -13,6 +13,8 @@ export * from "./DropZone/DropZone";
 export * from "./ModelSelector/ModelSelector";
 export * from "./Sidebar/Sidebar";
 export * from "./SourcesPanel/SourcesPanel";
+export * from "./FileCard/FileCard";
+export * from "./SidePanel/SidePanel";
 export * from "./Topbar/Topbar";
 export * from "./EmptyChatState/EmptyChatState";
 export * from "./MarkdownContent/MarkdownContent";

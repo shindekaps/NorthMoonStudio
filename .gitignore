@@ -47,3 +47,4 @@ python/.venv
 python/models/
 python/__pycache__/
 nestjs_skills_system_task.md
+*.pdf

@@ -6,6 +6,7 @@ import puppeteer, { type Browser } from 'puppeteer';
 import type { Skill } from '../skills.types';
 import { OutputFilesService } from './output-files.service';
 import type {
+  DocumentThemeName,
   HandlerContext,
   HandlerResult,
   SkillOutputHandler,
@@ -61,13 +62,36 @@ export class RenderPdfHandler implements SkillOutputHandler, OnModuleDestroy {
     return this.browserPromise;
   }
 
+  private loadThemeCss(themeName?: DocumentThemeName): string {
+    const themesPath = path.join(this.templatesDir, 'themes.json');
+    if (!fs.existsSync(themesPath)) return '';
+    try {
+      const themes = JSON.parse(fs.readFileSync(themesPath, 'utf8')) as Record<
+        string,
+        Record<string, string>
+      >;
+      const vars = themes[themeName || 'clean'] ?? themes.clean ?? Object.values(themes)[0];
+      if (!vars || typeof vars !== 'object') return '';
+      const entries = Object.entries(vars)
+        .map(([k, v]) => `  ${k}: ${v};`)
+        .join('\n');
+      return `:root {\n${entries}\n}`;
+    } catch {
+      return '';
+    }
+  }
+
   private loadTemplate(templateName?: string): string {
     const safeName = (templateName || 'plain').replace(/[^a-z0-9_-]/gi, '');
     const templatePath = path.join(this.templatesDir, `${safeName}.html`);
+    const docPath = path.join(this.templatesDir, 'document.html');
     const fallbackPath = path.join(this.templatesDir, 'plain.html');
 
     if (fs.existsSync(templatePath)) {
       return fs.readFileSync(templatePath, 'utf8');
+    }
+    if (fs.existsSync(docPath)) {
+      return fs.readFileSync(docPath, 'utf8');
     }
     if (fs.existsSync(fallbackPath)) {
       return fs.readFileSync(fallbackPath, 'utf8');
@@ -88,7 +112,10 @@ export class RenderPdfHandler implements SkillOutputHandler, OnModuleDestroy {
     }
 
     const template = this.loadTemplate(skill.template);
-    const fullHtml = template.replace('{{BODY}}', bodyHtml);
+    const tokensCss = ctx.tokensCss ?? this.loadThemeCss(ctx.theme);
+    const fullHtml = template
+      .replace('{{TOKENS_CSS}}', tokensCss)
+      .replace('{{BODY}}', bodyHtml);
 
     const browser = await this.getBrowser();
     const page = await browser.newPage();
@@ -99,8 +126,9 @@ export class RenderPdfHandler implements SkillOutputHandler, OnModuleDestroy {
         printBackground: true,
         margin: { top: '14mm', right: '14mm', bottom: '14mm', left: '14mm' },
       });
+      const buffer = Buffer.from(pdfBytes);
       const stored = this.filesService.saveFile(
-        Buffer.from(pdfBytes),
+        buffer,
         'pdf',
         'application/pdf',
         ctx.userId,
@@ -110,6 +138,7 @@ export class RenderPdfHandler implements SkillOutputHandler, OnModuleDestroy {
         url: `/api/files/${stored.id}`,
         mime: stored.mime,
         fileName: stored.fileName,
+        sizeBytes: stored.sizeBytes ?? buffer.length,
       };
     } finally {
       await page.close();

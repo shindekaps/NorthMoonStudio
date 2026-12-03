@@ -20,6 +20,22 @@ export interface StoredAttachmentMeta {
 }
 
 /**
+ * Generated artifact attachment shape (HTML, PDF, DOCX, PPTX, image) per Section 13.4.
+ */
+export interface GeneratedAttachmentDto {
+  id: string;
+  kind: 'html' | 'pdf' | 'docx' | 'pptx' | 'image';
+  name: string;
+  mime: string;
+  size: number;
+  status: 'generating' | 'ready' | 'failed';
+  progress?: { done: number; total: number };
+  url?: string;
+  previewUrl?: string;
+  codeUrl?: string;
+}
+
+/**
  * Single persisted chat message returned to the frontend.
  */
 export interface ChatMessageDto {
@@ -28,7 +44,7 @@ export interface ChatMessageDto {
   role: 'user' | 'assistant' | 'system';
   content: string;
   timestamp: string;
-  attachments?: StoredAttachmentMeta[];
+  attachments?: Array<StoredAttachmentMeta | GeneratedAttachmentDto>;
   citations?: any[];
   toolCalls?: any[];
   feedback?: any;

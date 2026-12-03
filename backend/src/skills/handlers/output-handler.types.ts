@@ -1,7 +1,15 @@
+import type { ResolvedDocumentIntent } from '../output-routing';
 import type { Skill, SkillPostAction } from '../skills.types';
+
+export type DocumentThemeName = 'formal' | 'clean' | 'compact';
 
 export interface HandlerContext {
   userId?: string;
+  documentIntent?: ResolvedDocumentIntent;
+  overridePostAction?: SkillPostAction;
+  title?: string;
+  theme?: DocumentThemeName;
+  tokensCss?: string;
 }
 
 export interface HandlerResult {
@@ -10,6 +18,7 @@ export interface HandlerResult {
   url?: string;
   mime?: string;
   fileName?: string;
+  sizeBytes?: number;
 }
 
 export interface SkillOutputHandler {

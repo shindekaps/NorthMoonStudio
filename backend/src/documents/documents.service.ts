@@ -279,7 +279,10 @@ export class DocumentsService {
         priority: GpuPriority.BACKGROUND,
         format: 'json',
         temperature: 0.1,
+        numCtx: 8192,
         numPredict: 200,
+        repeatPenalty: 1.05,
+        think: false,
         label: 'doc-card',
         timeoutMs: 30_000,
         messages: [

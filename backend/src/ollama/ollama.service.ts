@@ -1,12 +1,29 @@
 import { Injectable } from '@nestjs/common';
 import { OllamaModelsService } from './ollama-models.service';
 import { OllamaEmbeddingsService } from './ollama-embeddings.service';
-import { OllamaVisionService } from './ollama-vision.service';
+import {
+  OllamaVisionService,
+  type VisionCritiqueIssue,
+} from './ollama-vision.service';
 import { OllamaChatService } from './ollama-chat.service';
-import type { GpuPriority } from './gpu-scheduler.service';
-import type { OllamaChatMessage, OllamaModelInfo, StreamChatParams } from './ollama.types';
+import type {
+  CompleteParams,
+  CompleteResult,
+  OllamaModelInfo,
+  StreamChatParams,
+} from './ollama.types';
 
-export type { OllamaModelInfo, OllamaChatMessage, StreamChatParams } from './ollama.types';
+export type { VisionCritiqueIssue } from './ollama-vision.service';
+
+export type {
+  CompleteParams,
+  CompleteResult,
+  OllamaChatMessage,
+  OllamaFormat,
+  OllamaModelInfo,
+  OllamaOptions,
+  StreamChatParams,
+} from './ollama.types';
 
 /**
  * Facade service for the local Ollama runtime (`OLLAMA_URL`, default `http://127.0.0.1:11434`).
@@ -41,24 +58,23 @@ export class OllamaService {
     return this.visionService.extractTextFromImage(base64Image);
   }
 
+  /** Critiques a UI screenshot PNG (base64) and returns structured visual defect issues. */
+  critiqueScreenshot(base64Png: string): Promise<VisionCritiqueIssue[]> {
+    return this.visionService.critiqueScreenshot(base64Png);
+  }
+
   /** Unloads any loaded non-embedding Ollama models from GPU VRAM except `keepModel`. */
   unloadOtherModels(keepModel?: string): Promise<string[]> {
     return this.modelsService.unloadOtherModels(keepModel);
   }
 
+  /** Runs a non-streaming completion returning text plus token/truncation telemetry. */
+  completeDetailed(params: CompleteParams): Promise<CompleteResult> {
+    return this.chatService.completeDetailed(params);
+  }
+
   /** Runs a non-streaming completion through the GPU priority scheduler (or CPU if `numGpu: 0`). */
-  complete(params: {
-    model: string;
-    messages: OllamaChatMessage[];
-    temperature?: number;
-    numPredict?: number;
-    numCtx?: number;
-    format?: 'json';
-    priority?: GpuPriority;
-    label?: string;
-    timeoutMs?: number;
-    numGpu?: number;
-  }): Promise<string> {
+  complete(params: CompleteParams): Promise<string> {
     return this.chatService.complete(params);
   }
 }

@@ -3,7 +3,10 @@ import { OllamaModelsService } from './ollama-models.service';
 import { OllamaVisionService } from './ollama-vision.service';
 import { GpuPriority, GpuSchedulerService } from './gpu-scheduler.service';
 import type {
+  CompleteParams,
+  CompleteResult,
   OllamaChatMessage,
+  OllamaFormat,
   OllamaToolCall,
   OllamaToolDefinition,
   StreamChatParams,
@@ -25,36 +28,66 @@ export class OllamaChatService {
     private readonly gpuScheduler: GpuSchedulerService,
   ) {}
 
+  private logCompletionTelemetry(
+    label: string,
+    numCtx: number,
+    numPredict: number | undefined,
+    data: { prompt_eval_count?: number; eval_count?: number; done_reason?: string },
+  ): {
+    promptTokens?: number;
+    outputTokens?: number;
+    doneReason?: string;
+    outputCut: boolean;
+    promptTruncated: boolean;
+  } {
+    const promptTokens =
+      typeof data?.prompt_eval_count === 'number' ? data.prompt_eval_count : undefined;
+    const outputTokens = typeof data?.eval_count === 'number' ? data.eval_count : undefined;
+    const doneReason = typeof data?.done_reason === 'string' ? data.done_reason : undefined;
+    const outputCut = doneReason === 'length';
+    const promptTruncated = promptTokens !== undefined && promptTokens >= numCtx - 32;
+
+    this.logger.log(
+      `[${label}] done_reason=${doneReason ?? 'unknown'} prompt=${promptTokens ?? 'n/a'}/${numCtx} output=${outputTokens ?? 'n/a'}/${numPredict ?? 'unbounded'}`,
+    );
+    if (outputCut) {
+      this.logger.warn(`[${label}] hit num_predict=${numPredict}; output is cut off`);
+    }
+    if (promptTruncated) {
+      this.logger.warn(
+        `[${label}] prompt used ${promptTokens}/${numCtx}; start of prompt probably dropped`,
+      );
+    } else if (promptTokens !== undefined && promptTokens >= Math.floor(numCtx * 0.8)) {
+      this.logger.warn(`[${label}] prompt used ${promptTokens}/${numCtx} (>80% of num_ctx)`);
+    }
+
+    return { promptTokens, outputTokens, doneReason, outputCut, promptTruncated };
+  }
+
   /**
-   * Runs a non-streaming completion through the GPU priority scheduler
-   * (used for query rewriting, RAG judgment, doc card summaries, and coder delegation).
+   * Runs a non-streaming completion through the GPU priority scheduler (or CPU when `numGpu === 0`)
+   * and returns full text + token/truncation telemetry (`done_reason`, `promptTokens`, etc.).
    */
-  async complete(params: {
-    model: string;
-    messages: OllamaChatMessage[];
-    temperature?: number;
-    numPredict?: number;
-    numCtx?: number;
-    format?: 'json';
-    priority?: GpuPriority;
-    label?: string;
-    timeoutMs?: number;
-    numGpu?: number;
-  }): Promise<string> {
+  async completeDetailed(params: CompleteParams): Promise<CompleteResult> {
     const {
       model,
       messages,
-      temperature = 0.2,
-      numPredict = 1024,
-      numCtx = 16384,
       format,
       priority = GpuPriority.TOOL,
       label = 'complete',
       timeoutMs = 120_000,
-      numGpu,
     } = params;
 
-    const runRequest = async () => {
+    const opts = params.options ?? {};
+    const temperature = opts.temperature ?? params.temperature ?? 0.2;
+    const numPredict = opts.num_predict ?? params.numPredict ?? 1024;
+    const numCtx = opts.num_ctx ?? params.numCtx ?? 16384;
+    const repeatPenalty = opts.repeat_penalty ?? params.repeatPenalty ?? 1.05;
+    const topP = opts.top_p ?? params.topP;
+    const think = params.think ?? false;
+    const numGpu = opts.num_gpu ?? params.numGpu;
+
+    const runRequest = async (): Promise<CompleteResult> => {
       const res = await fetch(`${this.baseUrl}/api/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -62,13 +95,14 @@ export class OllamaChatService {
           model,
           ...(format ? { format } : {}),
           stream: false,
-          think: false,
+          think,
           keep_alive: '30m',
           options: {
             temperature,
             num_ctx: numCtx,
             num_predict: numPredict,
-            repeat_penalty: 1.1,
+            repeat_penalty: repeatPenalty,
+            ...(topP !== undefined ? { top_p: topP } : {}),
             ...(numGpu !== undefined ? { num_gpu: numGpu } : {}),
           },
           messages,
@@ -81,13 +115,29 @@ export class OllamaChatService {
         throw new Error(`Ollama /api/chat ${res.status}: ${errText}`);
       }
       const data = await res.json();
-      return (data?.message?.content || '').trim();
+      const telemetry = this.logCompletionTelemetry(label, numCtx, numPredict, data);
+      return {
+        text: (data?.message?.content || '').trim(),
+        doneReason: telemetry.doneReason,
+        promptTokens: telemetry.promptTokens,
+        outputTokens: telemetry.outputTokens,
+        outputCut: telemetry.outputCut,
+        promptTruncated: telemetry.promptTruncated,
+      };
     };
 
     if (numGpu === 0) {
       return runRequest();
     }
     return this.gpuScheduler.runOnGpu(model, priority, label, runRequest);
+  }
+
+  /**
+   * Runs a non-streaming completion through the GPU priority scheduler
+   * (used for query rewriting, RAG judgment, doc card summaries, and coder delegation).
+   */
+  async complete(params: CompleteParams): Promise<string> {
+    return (await this.completeDetailed(params)).text;
   }
 
   /**
@@ -99,6 +149,12 @@ export class OllamaChatService {
     messages,
     systemPrompt,
     temperature = 0.7,
+    numCtx = 16384,
+    numPredict = 4096,
+    repeatPenalty = 1.05,
+    topP,
+    think = false,
+    format,
     tools,
     onToolCalls,
     onChunk,
@@ -149,6 +205,12 @@ export class OllamaChatService {
       preparedMessages,
       systemPrompt,
       temperature,
+      numCtx,
+      numPredict,
+      repeatPenalty,
+      topP,
+      think,
+      format,
       activeTools,
       onToolCalls,
       onChunk,
@@ -162,6 +224,12 @@ export class OllamaChatService {
     preparedMessages,
     systemPrompt,
     temperature,
+    numCtx,
+    numPredict,
+    repeatPenalty,
+    topP,
+    think,
+    format,
     activeTools,
     onToolCalls,
     onChunk,
@@ -172,6 +240,12 @@ export class OllamaChatService {
     preparedMessages: OllamaChatMessage[];
     systemPrompt?: string;
     temperature: number;
+    numCtx: number;
+    numPredict: number;
+    repeatPenalty: number;
+    topP?: number;
+    think: boolean;
+    format?: OllamaFormat;
     activeTools?: OllamaToolDefinition[];
     onToolCalls?: StreamChatParams['onToolCalls'];
     onChunk: StreamChatParams['onChunk'];
@@ -187,13 +261,16 @@ export class OllamaChatService {
           messages: systemPrompt
             ? [{ role: 'system', content: systemPrompt }, ...preparedMessages]
             : preparedMessages,
+          ...(format ? { format } : {}),
           stream: true,
-          think: false,
+          think,
           keep_alive: '30m',
           options: {
             temperature,
-            num_ctx: 16384,
-            repeat_penalty: 1.15,
+            num_ctx: numCtx,
+            num_predict: numPredict,
+            repeat_penalty: repeatPenalty,
+            ...(topP !== undefined ? { top_p: topP } : {}),
           },
         };
 
@@ -261,6 +338,7 @@ export class OllamaChatService {
                     }
                   }
                   if (parsed.done) {
+                    this.logCompletionTelemetry(`streamChat:r${round}`, numCtx, numPredict, parsed);
                     break;
                   }
                 } catch {

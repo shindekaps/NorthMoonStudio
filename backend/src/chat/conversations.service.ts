@@ -1,6 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
-import type { ChatMessageDto, ConversationDto, StoredAttachmentMeta } from './chat.types';
+import type {
+  ChatMessageDto,
+  ConversationDto,
+  GeneratedAttachmentDto,
+  StoredAttachmentMeta,
+} from './chat.types';
 
 /**
  * Handles SQLite persistence for conversations and messages
@@ -140,7 +145,7 @@ export class ConversationsService {
     role: 'user' | 'assistant' | 'system';
     content: string;
     timestamp: string;
-    attachments?: StoredAttachmentMeta[];
+    attachments?: Array<StoredAttachmentMeta | GeneratedAttachmentDto>;
     citations?: any[];
     toolCalls?: any[];
   }): void {

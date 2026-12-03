@@ -14,7 +14,7 @@ import { DocumentsPage } from "./pages/DocumentsPage";
 import { FeedbackReviewPage } from "./pages/FeedbackReviewPage";
 import { MemoryPage } from "./pages/MemoryPage";
 import { SettingsPage } from "./pages/SettingsPage";
-import type { AppTab } from "./types";
+import type { AppTab, GeneratedAttachment } from "./types";
 import "./App.css";
 
 /**
@@ -24,6 +24,7 @@ import "./App.css";
 export function App() {
   const [activeTab, setActiveTab] = useState<AppTab>("chat");
   const [isSourcesOpen, setIsSourcesOpen] = useState(false);
+  const [activeArtifact, setActiveArtifact] = useState<GeneratedAttachment | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
   const { theme, toggleTheme } = useTheme("light");
@@ -122,7 +123,10 @@ export function App() {
         }}
         isSourcesOpen={isSourcesOpen}
         sourcesCount={activeSources.length}
-        onToggleSources={() => setIsSourcesOpen((prev) => !prev)}
+        onToggleSources={() => {
+          setActiveArtifact(null);
+          setIsSourcesOpen((prev) => !prev);
+        }}
         theme={theme}
         onToggleTheme={toggleTheme}
       />
@@ -165,6 +169,7 @@ export function App() {
           isStreaming={isStreaming}
           ragEnabled={settings.ragEnabled !== false}
           isSourcesOpen={isSourcesOpen}
+          activeArtifact={activeArtifact}
           isMobileMenuOpen={isMobileMenuOpen}
           showScrollBottom={showScrollBottom}
           scrollAreaRef={scrollAreaRef}
@@ -176,6 +181,11 @@ export function App() {
           onOpenSettings={() => setActiveTab("settings")}
           onCloseMobileMenu={() => setIsMobileMenuOpen(false)}
           onCloseSources={() => setIsSourcesOpen(false)}
+          onOpenArtifact={(att) => {
+            setIsSourcesOpen(false);
+            setActiveArtifact(att);
+          }}
+          onCloseArtifact={() => setActiveArtifact(null)}
           onSendMessage={sendMessage}
           onStopStreaming={stopStreaming}
           onRegenerate={regenerateLastMessage}

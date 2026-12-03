@@ -46,6 +46,7 @@ describe('OutputHandlerRegistry & Seed Skills', () => {
       new RenderDocxHandler(filesService),
       new RenderPptxHandler(filesService),
       new ComfyUiStubHandler(new StubImageService()),
+      filesService,
     );
   });
 
@@ -155,7 +156,7 @@ describe('OutputHandlerRegistry & Seed Skills', () => {
     ).toThrowError(/do not have access/);
   });
 
-  it('parses all 11 seed skills cleanly against templates/', () => {
+  it('parses all 3 consolidated seed skills cleanly against templates/', () => {
     const parser = new SkillParser();
     const skillsDir = path.resolve(process.cwd(), 'skills');
     const templatesDir = path.resolve(process.cwd(), 'templates');
@@ -165,11 +166,46 @@ describe('OutputHandlerRegistry & Seed Skills', () => {
       .map((d) => d.name)
       .sort();
 
-    expect(folders).toHaveLength(11);
+    expect(folders).toEqual(['document', 'image_generation', 'ui_prototype']);
     for (const folder of folders) {
       const raw = fs.readFileSync(path.join(skillsDir, folder, 'SKILL.md'), 'utf8');
       const parsed = parser.parse(raw, { folderName: folder, templatesDir });
       expect(parsed.id).toBe(folder);
     }
+  });
+
+  it('respects documentIntent routing and saves html_file artifacts', async () => {
+    const docSkill = makeSkill({
+      id: 'general_document',
+      output_type: 'markdown',
+      post_action: 'render_pdf',
+      output: { default: 'chat', on_document_request: 'render_pdf' },
+    });
+
+    const chatOnly = await registry.execute('# Answer in chat', docSkill, {
+      documentIntent: 'no',
+    });
+    expect(chatOnly).toEqual({ type: 'text', text: '# Answer in chat' });
+
+    const htmlSkill = makeSkill({
+      id: 'ui_prototype',
+      name: 'UI Prototype',
+      output_type: 'html',
+      post_action: 'none',
+      output: { default: 'html_file', on_document_request: 'none' },
+    });
+    const htmlFile = await registry.execute(
+      '<section data-screen="home"><h1>Dashboard</h1></section>',
+      htmlSkill,
+      { userId: 'u1', documentIntent: 'no', title: 'Habit Tracker' },
+    );
+    expect(htmlFile.type).toBe('file');
+    expect(htmlFile.fileName).toMatch(/\.html$/);
+    expect(htmlFile.mime).toBe('text/html; charset=utf-8');
+    expect(htmlFile.sizeBytes).toBeGreaterThan(0);
+    const saved = filesService.getFileForUser(htmlFile.fileName!, 'u1');
+    const savedContent = fs.readFileSync(saved.filePath, 'utf8');
+    expect(savedContent).toContain('<!DOCTYPE html>');
+    expect(savedContent).toContain('data-screen="home"');
   });
 });

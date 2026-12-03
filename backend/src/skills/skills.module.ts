@@ -8,6 +8,8 @@ import { RenderDocxHandler } from './handlers/render-docx.handler';
 import { RenderPdfHandler } from './handlers/render-pdf.handler';
 import { RenderPptxHandler } from './handlers/render-pptx.handler';
 import { SkillsFilesController } from './handlers/skills-files.controller';
+import { PipelineRunnerService } from './pipeline/pipeline-runner.service';
+import { SkillLoaderService } from './pipeline/skill-loader.service';
 import { SkillParser } from './skill.parser';
 import { SkillRouterService } from './skill-router.service';
 import { SkillSyncService } from './skill-sync.service';
@@ -22,6 +24,8 @@ import { SkillsAdminController } from './skills-admin.controller';
     SkillVectorService,
     SkillSyncService,
     SkillRouterService,
+    SkillLoaderService,
+    PipelineRunnerService,
     OutputFilesService,
     NoneOutputHandler,
     RenderPdfHandler,
@@ -36,6 +40,8 @@ import { SkillsAdminController } from './skills-admin.controller';
     SkillVectorService,
     SkillSyncService,
     SkillRouterService,
+    SkillLoaderService,
+    PipelineRunnerService,
     OutputHandlerRegistry,
     OutputFilesService,
   ],

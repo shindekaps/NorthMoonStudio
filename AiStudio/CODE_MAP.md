@@ -51,6 +51,8 @@ flowchart TB
         ToolCallCard["ToolCallCard"]
         Composer["Composer"]
         SourcesPanel["SourcesPanel"]
+        FileCard["FileCard"]
+        SidePanel["SidePanel"]
         ApprovalDialog["ApprovalDialog"]
         Toast["Toast"]
     end
@@ -74,9 +76,11 @@ flowchart TB
     ChatWorkbench --> ChatMessageList
     ChatWorkbench --> Composer
     ChatWorkbench --> SourcesPanel
+    ChatWorkbench --> SidePanel
     ChatMessageList --> EmptyChatState
     ChatMessageList --> UserMessage
     ChatMessageList --> AssistantMessage
+    ChatMessageList --> FileCard
     ChatMessageList --> ToolCallCard
     ChatMessageList --> MarkdownContent
     MarkdownContent --> CodeBlock
@@ -121,7 +125,7 @@ flowchart LR
 
 ## 3. Domain Types (`src/types/`)
 
-- `types/chat.types.ts` — `Citation`, `SourceItem`, `ToolCall`, `FeedbackData`, `ChatAttachment`, `Message`, `Conversation`
+- `types/chat.types.ts` — `Citation`, `SourceItem`, `ToolCall`, `FeedbackData`, `ChatAttachment`, `GeneratedAttachment`, `Message`, `Conversation`
 - `types/knowledge.types.ts` — `DocumentChunk`, `DocumentItem`, `MemoryRule`
 - `types/feedback.types.ts` — `FeedbackLogItem`
 - `types/settings.types.ts` — `AppTab`, `ThemeMode`, `ToastNotification`, `AppSettings`
@@ -139,5 +143,5 @@ flowchart LR
 | **Styles** | `styles/tokens.css`, `styles/base.css` |
 | **Services** | `services/api.ts`, `services/ollama.ts`, `services/rag.ts`, `services/storage.ts`, `services/tools.ts` |
 | **Pages** | `pages/DocumentsPage.tsx`, `pages/MemoryPage.tsx`, `pages/FeedbackReviewPage.tsx`, `pages/SettingsPage.tsx`, `pages/DesignSystemPage.tsx` (each with matching `.css`) |
-| **Components** | `components/index.ts` barrel exporting: `ApprovalDialog`, `AssistantMessage`, `button/Button`, `ChatMessageList`, `ChatWorkbench`, `CitationChip`, `CodeBlock`, `Composer`, `DropZone`, `EmptyChatState`, `MarkdownContent`, `ModelSelector`, `Sidebar`, `SourcesPanel`, `StatusBadge`, `TextInput`, `Toast`, `ToolCallCard`, `Topbar`, `UserMessage` |
+| **Components** | `components/index.ts` barrel exporting: `ApprovalDialog`, `AssistantMessage`, `button/Button`, `ChatMessageList`, `ChatWorkbench`, `CitationChip`, `CodeBlock`, `Composer`, `DropZone`, `EmptyChatState`, `FileCard`, `MarkdownContent`, `ModelSelector`, `SidePanel`, `Sidebar`, `SourcesPanel`, `StatusBadge`, `TextInput`, `Toast`, `ToolCallCard`, `Topbar`, `UserMessage` |
 | **Infra** | `vite.config.ts`, `nginx.conf`, `Dockerfile` |

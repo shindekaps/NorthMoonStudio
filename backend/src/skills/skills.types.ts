@@ -12,6 +12,13 @@ export type SkillPostAction =
   | 'render_pptx'
   | 'send_to_comfyui';
 
+export type SkillOutputDefault = 'chat' | 'html_file';
+
+export interface SkillOutputConfig {
+  default: SkillOutputDefault;
+  on_document_request: SkillPostAction;
+}
+
 export interface SkillFrontmatter {
   id: string;
   name: string;
@@ -19,8 +26,11 @@ export interface SkillFrontmatter {
   examples: string[];
   output_type: SkillOutputType;
   post_action: SkillPostAction;
+  output?: SkillOutputConfig;
   template?: string;
   model?: string;
+  pipeline?: string;
+  options?: Record<string, unknown>;
   multi_step: boolean;
   version: number;
   enabled: boolean;

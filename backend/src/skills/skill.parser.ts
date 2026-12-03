@@ -74,8 +74,17 @@ export class SkillParser {
 
     // Safe to assert because result.success is true when errors.length === 0
     const data = result.data!;
+    const resolvedPostAction =
+      data.post_action ?? data.output?.on_document_request ?? 'none';
+    const resolvedOutput = data.output ?? {
+      default: data.id === 'ui_prototype' ? ('html_file' as const) : ('chat' as const),
+      on_document_request: resolvedPostAction,
+    };
+
     return {
       ...data,
+      post_action: resolvedPostAction,
+      output: resolvedOutput,
       prompt,
       hash,
     };

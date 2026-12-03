@@ -33,4 +33,20 @@ export class MemoryController {
     this.memoryService.delete(id);
     return { success: true, id };
   }
+
+  /** Returns remembered UI/design preferences (navigation style & palette). */
+  @Get('preferences')
+  getPreferences() {
+    return {
+      preferredNavigation: this.memoryService.getPreferredNavigation(),
+      preferredPalette: this.memoryService.getPreferredPalette(),
+    };
+  }
+
+  /** Persists a UI/design preference (`preferred_navigation` or `preferred_palette`). */
+  @Post('preferences')
+  setPreference(@Body() body: { key: string; value: string }) {
+    this.memoryService.setUiPreference(body.key, body.value);
+    return { ok: true, key: body.key, value: body.value };
+  }
 }

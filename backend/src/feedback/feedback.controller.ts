@@ -16,6 +16,12 @@ export class FeedbackController {
     return this.feedbackService.getAll();
   }
 
+  /** Summarizes thumbs-down counts grouped by `skill_id`. */
+  @Get('weak-skills')
+  getWeakSkills() {
+    return this.feedbackService.getWeakSkillsSummary();
+  }
+
   /** Persists a new rating or corrected answer for an assistant message. */
   @Post()
   create(@Body() body: any) {

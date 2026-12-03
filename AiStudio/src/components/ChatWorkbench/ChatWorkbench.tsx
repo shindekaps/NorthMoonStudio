@@ -3,8 +3,14 @@ import { ArrowDown } from "lucide-react";
 import { ChatMessageList } from "../ChatMessageList/ChatMessageList";
 import { Composer } from "../Composer/Composer";
 import { Sidebar } from "../Sidebar/Sidebar";
+import { SidePanel } from "../SidePanel/SidePanel";
 import { SourcesPanel } from "../SourcesPanel/SourcesPanel";
-import type { ChatAttachment, Conversation, SourceItem } from "../../types";
+import type {
+  ChatAttachment,
+  Conversation,
+  GeneratedAttachment,
+  SourceItem,
+} from "../../types";
 
 /**
  * Props for the main 3-pane chat workbench layout.
@@ -17,6 +23,7 @@ export interface ChatWorkbenchProps {
   isStreaming: boolean;
   ragEnabled: boolean;
   isSourcesOpen: boolean;
+  activeArtifact: GeneratedAttachment | null;
   isMobileMenuOpen: boolean;
   showScrollBottom: boolean;
   scrollAreaRef: RefObject<HTMLDivElement | null>;
@@ -28,6 +35,8 @@ export interface ChatWorkbenchProps {
   onOpenSettings: () => void;
   onCloseMobileMenu: () => void;
   onCloseSources: () => void;
+  onOpenArtifact: (attachment: GeneratedAttachment) => void;
+  onCloseArtifact: () => void;
   onSendMessage: (text: string, attachments?: ChatAttachment[]) => void;
   onStopStreaming: () => void;
   onRegenerate: () => void;
@@ -46,6 +55,7 @@ export function ChatWorkbench({
   isStreaming,
   ragEnabled,
   isSourcesOpen,
+  activeArtifact,
   isMobileMenuOpen,
   showScrollBottom,
   scrollAreaRef,
@@ -57,6 +67,8 @@ export function ChatWorkbench({
   onOpenSettings,
   onCloseMobileMenu,
   onCloseSources,
+  onOpenArtifact,
+  onCloseArtifact,
   onSendMessage,
   onStopStreaming,
   onRegenerate,
@@ -90,7 +102,9 @@ export function ChatWorkbench({
               messages={activeConversation.messages}
               modelName={activeConversation.model}
               isStreaming={isStreaming}
+              activeArtifactId={activeArtifact?.id}
               onSelectStarterPrompt={(prompt) => onSendMessage(prompt)}
+              onOpenArtifact={onOpenArtifact}
               onRegenerate={onRegenerate}
               onFeedback={onFeedback}
             />
@@ -125,11 +139,19 @@ export function ChatWorkbench({
         </div>
       </main>
 
-      <SourcesPanel
-        isOpen={isSourcesOpen}
-        onClose={onCloseSources}
-        sources={activeSources}
-      />
+      {activeArtifact ? (
+        <SidePanel
+          key={activeArtifact.id}
+          attachment={activeArtifact}
+          onClose={onCloseArtifact}
+        />
+      ) : (
+        <SourcesPanel
+          isOpen={isSourcesOpen}
+          onClose={onCloseSources}
+          sources={activeSources}
+        />
+      )}
     </div>
   );
 }

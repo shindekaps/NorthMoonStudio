@@ -49,6 +49,7 @@ export class RenderDocxHandler implements SkillOutputHandler {
       url: `/api/files/${stored.id}`,
       mime: stored.mime,
       fileName: stored.fileName,
+      sizeBytes: stored.sizeBytes ?? nodeBuffer.length,
     };
   }
 }

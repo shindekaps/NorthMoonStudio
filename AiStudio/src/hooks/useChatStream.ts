@@ -189,6 +189,26 @@ export function useChatStream({
               }),
             );
           },
+          onAttachment: (att) => {
+            setConversations((prev) =>
+              prev.map((c) => {
+                if (c.id !== targetConvId) return c;
+                return {
+                  ...c,
+                  messages: c.messages.map((m) => {
+                    if (m.id !== assistantMsgId) return m;
+                    const existing = m.attachments || [];
+                    const idx = existing.findIndex((a) => a.id === att.id);
+                    const nextAtts =
+                      idx >= 0
+                        ? existing.map((a, i) => (i === idx ? att : a))
+                        : [...existing, att];
+                    return { ...m, attachments: nextAtts };
+                  }),
+                };
+              }),
+            );
+          },
           onDone: () => {
             setIsStreaming(false);
             abortControllerRef.current = null;
