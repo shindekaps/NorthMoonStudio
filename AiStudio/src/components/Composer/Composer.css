@@ -16,14 +16,15 @@
   min-height: 54px;
   padding: 9px var(--space-3);
   background: var(--color-surface);
-  border: 1px solid var(--color-border-strong);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
-  transition: border-color var(--dur-fast) var(--ease-out);
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
 }
 
 .composer-box:focus-within {
-  outline: 2px solid var(--color-tide);
-  outline-offset: 2px;
+  outline: none;
+  border-color: var(--color-tide);
+  box-shadow: var(--shadow-arctic-glow);
 }
 
 .composer-attachments-bar {

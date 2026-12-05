@@ -19,7 +19,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   defaultModel: "qwen2.5-coder:7b",
   temperature: 0.7,
   contextLength: 4096,
-  theme: "light",
+  theme: "dark",
   memoryEnabled: true,
   ragEnabled: true,
   systemPrompt:

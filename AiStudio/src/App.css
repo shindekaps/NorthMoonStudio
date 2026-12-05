@@ -10,8 +10,8 @@
 
 /* Global Topbar */
 .global-topbar {
-  height: 48px;
-  background: var(--color-paper);
+  height: 52px;
+  background: var(--color-surface);
   border-bottom: 1px solid var(--color-border);
   display: flex;
   align-items: center;
@@ -28,10 +28,23 @@
 }
 
 .brand-logo {
-  font: 600 var(--text-base) var(--font-serif);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font: 600 var(--text-base) var(--font-heading);
+  letter-spacing: -0.01em;
   color: var(--color-ink);
   cursor: pointer;
   user-select: none;
+}
+
+.brand-logo-icon {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  object-fit: cover;
+  border: 1px solid var(--color-border);
 }
 
 .mobile-nav-toggle {
@@ -46,10 +59,11 @@
 .topbar-nav {
   display: flex;
   align-items: center;
-  background: var(--color-sunken);
-  border-radius: var(--radius-sm);
-  padding: 2px;
-  gap: 2px;
+  background: var(--color-paper);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  padding: 3px;
+  gap: 3px;
 }
 
 .topbar-nav-btn {
@@ -58,11 +72,11 @@
   gap: 6px;
   height: 28px;
   padding: 0 var(--space-3);
-  border: none;
+  border: 1px solid transparent;
   background: transparent;
   color: var(--color-muted);
   font: 500 var(--text-xs) var(--font-sans);
-  border-radius: calc(var(--radius-sm) - 2px);
+  border-radius: 7px;
   cursor: pointer;
   transition: all var(--dur-fast) var(--ease-out);
 }
@@ -72,9 +86,9 @@
 }
 
 .topbar-nav-btn.active {
-  background: var(--color-surface);
+  background: var(--color-sunken);
+  border-color: rgba(56, 189, 248, 0.35);
   color: var(--color-ink);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
 }
 
 .topbar-right {
@@ -169,6 +183,24 @@
   position: relative;
   background: var(--color-paper);
   overflow: hidden;
+}
+
+.conversation-column::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: url("/northmoon-logo.jpeg");
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: min(640px, 78%);
+  opacity: 0.055;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.conversation-column > * {
+  position: relative;
+  z-index: 1;
 }
 
 .messages-scroll-area {

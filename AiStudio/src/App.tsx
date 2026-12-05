@@ -27,7 +27,7 @@ export function App() {
   const [activeArtifact, setActiveArtifact] = useState<GeneratedAttachment | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
-  const { theme, toggleTheme } = useTheme("light");
+  const { theme, toggleTheme } = useTheme("dark");
   const { toastNotification, showToast, dismissToast } = useToast();
   const { scrollAreaRef, showScrollBottom, handleScroll, scrollToBottom } = useAutoScroll();
 

@@ -71,7 +71,14 @@ export function Topbar({
         </button>
 
         <div className="brand-logo" onClick={() => onSelectTab("chat")} role="button">
-          NorthMoon Studio
+          <img
+            src="/northmoon-logo.jpeg"
+            alt="NorthMoon Studio logo"
+            width={28}
+            height={28}
+            className="brand-logo-icon"
+          />
+          <span>NorthMoon Studio</span>
         </div>
 
         <nav className="topbar-nav">

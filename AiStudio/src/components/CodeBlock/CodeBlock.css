@@ -1,7 +1,7 @@
 .codeblock {
   background: var(--color-code-bg);
   color: var(--color-code-text);
-  border: 1px solid var(--color-border-strong);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   overflow: hidden;
   margin-block: var(--space-3);
@@ -14,8 +14,8 @@
   align-items: center;
   height: 36px;
   padding: 0 var(--space-3);
-  background: rgba(230, 236, 239, 0.06);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  background: rgba(30, 41, 59, 0.7);
+  border-bottom: 1px solid var(--color-border);
 }
 
 .codeblock-lang {

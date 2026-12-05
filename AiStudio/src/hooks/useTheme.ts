@@ -5,7 +5,7 @@ import type { ThemeMode } from "../types";
  * Manages the application color theme (`light` | `dark`) and synchronizes
  * the `data-theme` attribute on `document.documentElement`.
  */
-export function useTheme(initialTheme: ThemeMode = "light") {
+export function useTheme(initialTheme: ThemeMode = "dark") {
   const [theme, setTheme] = useState<ThemeMode>(initialTheme);
 
   useEffect(() => {

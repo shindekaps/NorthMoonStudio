@@ -1,6 +1,5 @@
 import React, { useState } from "react";
 import { Plus, MoreHorizontal, MessageSquare, Settings, Database, Trash2, Edit2 } from "lucide-react";
-import { Button } from "../button/Button";
 import "./Sidebar.css";
 
 export interface ChatSession {
@@ -46,17 +45,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {isOpenMobile && <div className="sidebar-mobile-backdrop" onClick={onCloseMobile} />}
       <aside className={`sidebar ${isOpenMobile ? "mobile-open" : ""}`}>
         <div className="sidebar-header">
-          <div className="sidebar-brand">
-            <span className="brand-title">NorthMoon Studio</span>
-          </div>
-          <Button
-            variant="primary"
+          <button
+            type="button"
             onClick={onNewChat}
-            icon={<Plus size={16} />}
-            className="btn-new-chat"
+            className="btn-new-chat-nm"
           >
-            New chat
-          </Button>
+            <Plus size={16} className="btn-new-chat-icon" />
+            <span>New Chat</span>
+          </button>
         </div>
 
         <nav className="sidebar-nav">
@@ -125,12 +121,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </nav>
 
         <div className="sidebar-footer">
+          <div className="sidebar-status-pill">
+            <span className="sidebar-status-dot-wrap" aria-hidden="true">
+              <span className="sidebar-status-dot-ping" />
+              <span className="sidebar-status-dot" />
+            </span>
+            <span className="sidebar-status-text">Local Studio &bull; Ready</span>
+          </div>
+
           <button
             type="button"
             className="sidebar-footer-link"
             onClick={onOpenMemory}
           >
-            <Database size={16} />
+            <Database size={15} className="sidebar-footer-icon" />
             <span>Memory</span>
           </button>
           <button
@@ -138,7 +142,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className="sidebar-footer-link"
             onClick={onOpenSettings}
           >
-            <Settings size={16} />
+            <Settings size={15} className="sidebar-footer-icon" />
             <span>Settings</span>
           </button>
         </div>

@@ -1,30 +1,32 @@
 :root {
     color-scheme: light dark;
-    --color-paper: light-dark(#F5F6F3, #0F1A22);
-    --color-surface: light-dark(#FFFFFF, #16242E);
-    --color-sunken: light-dark(#E9ECE7, #0B141A);
-    --color-border: light-dark(#D5DAD2, #26394A);
-    --color-border-strong: light-dark(#7F8A83, #5B7488);
-    --color-ink: light-dark(#14202B, #E6ECEF);
-    --color-muted: light-dark(#4A5967, #A3B2BD);
-    --color-faint: light-dark(#5F6C78, #8393A0);
-    --color-tide: light-dark(#1B6F75, #4FB8BD);
-    --color-tide-hover: light-dark(#14575C, #7ACDD1);
-    --color-tide-soft: light-dark(#D6ECEB, #12353A);
+    /* Original Light Theme + NorthMoon Dark Obsidian Theme */
+    --color-paper: light-dark(#F5F6F3, #0B0F19);
+    --color-surface: light-dark(#FFFFFF, #111827);
+    --color-sunken: light-dark(#E9ECE7, #1E293B);
+    --color-border: light-dark(#D5DAD2, #263248);
+    --color-border-strong: light-dark(#7F8A83, #334155);
+    --color-ink: light-dark(#14202B, #E2E8F0);
+    --color-muted: light-dark(#4A5967, #94A3B8);
+    --color-faint: light-dark(#5F6C78, #64748B);
+    --color-tide: light-dark(#1B6F75, #38BDF8);
+    --color-tide-hover: light-dark(#14575C, #0EA5E9);
+    --color-tide-soft: light-dark(#D6ECEB, rgba(56, 189, 248, 0.14));
     --color-saffron: light-dark(#E3A72F, #F0BC4E);
     --color-saffron-soft: light-dark(#FBEFD0, #3A2C0C);
     --color-saffron-ink: light-dark(#6B4A06, #F6D88A);
-    --color-success: light-dark(#286F46, #5FBF86);
-    --color-warning: light-dark(#8A5A0B, #E0A94E);
-    --color-danger: light-dark(#B3372F, #F08A82);
-    --color-info: light-dark(#2F5F9E, #7DAAE6);
-    --color-on-tide: light-dark(#FFFFFF, #0F1A22);
-    --color-code-bg: light-dark(#14202B, #0B141A);
-    --color-code-text: light-dark(#E6ECEF, #E6ECEF);
-    --color-success-soft: light-dark(#DCEFE3, #12301F);
-    --color-warning-soft: light-dark(#FBEFD0, #3A2C0C);
-    --color-danger-soft: light-dark(#F7DEDB, #3F1715);
-    --color-info-soft: light-dark(#DDE8F6, #14283F);
+    --color-success: light-dark(#286F46, #34D399);
+    --color-warning: light-dark(#8A5A0B, #FBBF24);
+    --color-danger: light-dark(#B3372F, #F87171);
+    --color-info: light-dark(#2F5F9E, #7DD3FC);
+    --color-on-tide: light-dark(#FFFFFF, #0B0F19);
+    --color-code-bg: light-dark(#14202B, #0B0F19);
+    --color-code-text: light-dark(#E6ECEF, #E2E8F0);
+    --color-success-soft: light-dark(#DCEFE3, rgba(52, 211, 153, 0.14));
+    --color-warning-soft: light-dark(#FBEFD0, rgba(251, 191, 36, 0.14));
+    --color-danger-soft: light-dark(#F7DEDB, rgba(248, 113, 113, 0.14));
+    --color-info-soft: light-dark(#DDE8F6, rgba(56, 189, 248, 0.14));
+    --shadow-arctic-glow: 0 0 0 1px rgba(56, 189, 248, 0.35), 0 0 20px rgba(56, 189, 248, 0.14);
 }
 
 :root[data-theme="light"] {
@@ -36,8 +38,9 @@
 }
 
 :root {
-    --font-sans: "Instrument Sans", system-ui, "Segoe UI", sans-serif;
-    --font-serif: "Source Serif 4", Georgia, "Times New Roman", serif;
+    --font-sans: "Inter", system-ui, "Segoe UI", sans-serif;
+    --font-heading: "Space Grotesk", "Inter", system-ui, sans-serif;
+    --font-serif: "Inter", system-ui, "Segoe UI", sans-serif;
     --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
     --text-xs: 0.75rem;
     --text-sm: 0.875rem;
