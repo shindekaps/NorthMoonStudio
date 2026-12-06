@@ -1,0 +1,2 @@
+- Use `.grid`, `.grid-2`, `.grid-3`, and `.row` rather than fixed pixel widths so content collapses cleanly below 768px.
+- Keep table cells concise so horizontal overflow never breaks mobile cards.

@@ -5,15 +5,19 @@ import {
   Delete,
   Param,
   Body,
+  Query,
+  Res,
   UseInterceptors,
   UploadedFile,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import type { Response } from 'express';
+import * as fs from 'node:fs';
 import { DocumentsService, type UploadedFileType } from './documents.service';
 
 /**
  * Manages RAG knowledge base documents: listing, vector stats, PDF/text ingestion,
- * semantic search testing, and deletion under `/api/documents`.
+ * semantic search testing, saved PDF downloads, and deletion under `/api/documents`.
  */
 @Controller('api/documents')
 export class DocumentsController {
@@ -29,6 +33,20 @@ export class DocumentsController {
   @Get('stats')
   getStats() {
     return this.documentsService.getStats();
+  }
+
+  /** Serves the stored original PDF file for a knowledge base document. */
+  @Get(':id/file')
+  downloadFile(
+    @Param('id') id: string,
+    @Query('download') download: string | undefined,
+    @Res() res: Response,
+  ) {
+    const file = this.documentsService.getDocumentFile(id);
+    res.setHeader('Content-Type', 'application/pdf');
+    const disp = download === '1' || download === 'true' ? 'attachment' : 'inline';
+    res.setHeader('Content-Disposition', `${disp}; filename="${file.name}"`);
+    fs.createReadStream(file.filePath).pipe(res);
   }
 
   /** Indexes a pasted Markdown or plain-text note directly into LanceDB. */

@@ -1,0 +1,20 @@
+{
+  "formal": {
+    "--spec-accent": "#1F3A5F",
+    "--spec-accent-soft": "#DCE6F2",
+    "--spec-accent-on": "#FFFFFF",
+    "--spec-font-head": "Georgia, \"Times New Roman\", serif"
+  },
+  "clean": {
+    "--spec-accent": "#2F6F5E",
+    "--spec-accent-soft": "#DCEEE9",
+    "--spec-accent-on": "#FFFFFF",
+    "--spec-font-head": "system-ui, -apple-system, \"Segoe UI\", sans-serif"
+  },
+  "compact": {
+    "--spec-accent": "#444444",
+    "--spec-accent-soft": "#EAEAEA",
+    "--spec-accent-on": "#FFFFFF",
+    "--spec-font-head": "system-ui, -apple-system, \"Segoe UI\", sans-serif"
+  }
+}

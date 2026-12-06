@@ -1,12 +1,30 @@
 import { Injectable } from '@nestjs/common';
 import { OllamaModelsService } from './ollama-models.service';
 import { OllamaEmbeddingsService } from './ollama-embeddings.service';
-import { OllamaVisionService } from './ollama-vision.service';
+import {
+  OllamaVisionService,
+  type ImageEditAnalysis,
+  type VisionCritiqueIssue,
+} from './ollama-vision.service';
 import { OllamaChatService } from './ollama-chat.service';
-import type { VisualDesignSpecJson } from '../pdf-generation/design-spec.template';
-import type { OllamaModelInfo, StreamChatParams } from './ollama.types';
+import type {
+  CompleteParams,
+  CompleteResult,
+  OllamaModelInfo,
+  StreamChatParams,
+} from './ollama.types';
 
-export type { OllamaModelInfo, OllamaChatMessage, StreamChatParams } from './ollama.types';
+export type { ImageEditAnalysis, VisionCritiqueIssue, VisionMaskBox } from './ollama-vision.service';
+
+export type {
+  CompleteParams,
+  CompleteResult,
+  OllamaChatMessage,
+  OllamaFormat,
+  OllamaModelInfo,
+  OllamaOptions,
+  StreamChatParams,
+} from './ollama.types';
 
 /**
  * Facade service for the local Ollama runtime (`OLLAMA_URL`, default `http://127.0.0.1:11434`).
@@ -41,17 +59,36 @@ export class OllamaService {
     return this.visionService.extractTextFromImage(base64Image);
   }
 
+  /** Describes the visual contents of an image for img2img prompt synthesis. */
+  describeImageForEdit(base64Image: string): Promise<string> {
+    return this.visionService.describeImageForEdit(base64Image);
+  }
+
+  /** Analyzes an image for editing and returns a description + target `0..1000` mask box. */
+  analyzeImageForEdit(
+    base64Image: string,
+    instruction: string,
+  ): Promise<ImageEditAnalysis | null> {
+    return this.visionService.analyzeImageForEdit(base64Image, instruction);
+  }
+
+  /** Critiques a UI screenshot PNG (base64) and returns structured visual defect issues. */
+  critiqueScreenshot(base64Png: string): Promise<VisionCritiqueIssue[]> {
+    return this.visionService.critiqueScreenshot(base64Png);
+  }
+
   /** Unloads any loaded non-embedding Ollama models from GPU VRAM except `keepModel`. */
   unloadOtherModels(keepModel?: string): Promise<string[]> {
     return this.modelsService.unloadOtherModels(keepModel);
   }
 
-  /** Generates a structured Visual Design Specification JSON via Ollama. */
-  generateVisualDesignSpecJson(
-    userPrompt: string,
-    model: string,
-    conversationContext?: string,
-  ): Promise<VisualDesignSpecJson | null> {
-    return this.chatService.generateVisualDesignSpecJson(userPrompt, model, conversationContext);
+  /** Runs a non-streaming completion returning text plus token/truncation telemetry. */
+  completeDetailed(params: CompleteParams): Promise<CompleteResult> {
+    return this.chatService.completeDetailed(params);
+  }
+
+  /** Runs a non-streaming completion through the GPU priority scheduler (or CPU if `numGpu: 0`). */
+  complete(params: CompleteParams): Promise<string> {
+    return this.chatService.complete(params);
   }
 }

@@ -1,0 +1,3 @@
+- Every `<button>` and interactive control must have clear visible text (no icon-only buttons without `aria-label`).
+- Use semantic `<header>`, `<table class="table">`, `<thead>`, `<tbody>`, `<label>` elements for form inputs.
+- Maintain >= 44px touch/click height on `.btn` and `.input`.

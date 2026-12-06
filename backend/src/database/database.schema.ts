@@ -12,10 +12,16 @@ export function initializeDatabaseSchema(db: Database.Database): void {
       title TEXT NOT NULL,
       category TEXT NOT NULL DEFAULT 'Today',
       model TEXT NOT NULL,
+      active_artifact_id TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
   `);
+
+  const convCols = db.prepare('PRAGMA table_info(conversations)').all() as Array<{ name: string }>;
+  if (!convCols.some((c) => c.name === 'active_artifact_id')) {
+    db.exec('ALTER TABLE conversations ADD COLUMN active_artifact_id TEXT');
+  }
 
   // 2. Messages table
   db.exec(`
@@ -47,9 +53,24 @@ export function initializeDatabaseSchema(db: Database.Database): void {
       size TEXT NOT NULL,
       upload_date TEXT NOT NULL,
       status TEXT NOT NULL,
-      pages INTEGER NOT NULL DEFAULT 1
+      pages INTEGER NOT NULL DEFAULT 1,
+      summary TEXT,
+      topics TEXT,
+      file_path TEXT
     );
   `);
+
+  const docColumns = db.prepare('PRAGMA table_info(documents)').all() as Array<{ name: string }>;
+  const docColNames = new Set(docColumns.map((c) => c.name));
+  if (!docColNames.has('summary')) {
+    db.exec('ALTER TABLE documents ADD COLUMN summary TEXT');
+  }
+  if (!docColNames.has('topics')) {
+    db.exec('ALTER TABLE documents ADD COLUMN topics TEXT');
+  }
+  if (!docColNames.has('file_path')) {
+    db.exec('ALTER TABLE documents ADD COLUMN file_path TEXT');
+  }
 
   // 4. Memory rules (persistent user preferences injected into prompts)
   db.exec(`
@@ -77,7 +98,88 @@ export function initializeDatabaseSchema(db: Database.Database): void {
       corrected_answer TEXT,
       comment TEXT,
       approved_for_training INTEGER NOT NULL DEFAULT 0,
-      contains_sensitive INTEGER NOT NULL DEFAULT 0
+      contains_sensitive INTEGER NOT NULL DEFAULT 0,
+      skill_id TEXT,
+      injected_chunks TEXT
+    );
+  `);
+
+  const fbCols = db.prepare('PRAGMA table_info(feedback)').all() as Array<{ name: string }>;
+  const fbColNames = new Set(fbCols.map((c) => c.name));
+  if (!fbColNames.has('skill_id')) {
+    db.exec('ALTER TABLE feedback ADD COLUMN skill_id TEXT');
+  }
+  if (!fbColNames.has('injected_chunks')) {
+    db.exec('ALTER TABLE feedback ADD COLUMN injected_chunks TEXT');
+  }
+
+  // 5b. UI / design preferences (remembers preferred navigation style & palette across sessions)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS ui_preferences (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `);
+
+  // 6. Pipeline runs table (tracks plan, per-unit status, retries, token counts)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS pipeline_runs (
+      id TEXT PRIMARY KEY,
+      conversation_id TEXT,
+      skill_id TEXT NOT NULL,
+      document_type TEXT,
+      plan_json TEXT,
+      units_json TEXT,
+      status TEXT NOT NULL,
+      retries INTEGER NOT NULL DEFAULT 0,
+      prompt_tokens INTEGER NOT NULL DEFAULT 0,
+      output_tokens INTEGER NOT NULL DEFAULT 0,
+      duration_ms INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `);
+
+  // 7. Artifacts table (generated HTML prototypes, documents, and images)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS artifacts (
+      id TEXT PRIMARY KEY,
+      conversation_id TEXT,
+      message_id TEXT,
+      kind TEXT NOT NULL,
+      name TEXT NOT NULL,
+      title TEXT,
+      path TEXT NOT NULL,
+      mime TEXT NOT NULL,
+      size INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'ready',
+      current_version INTEGER NOT NULL DEFAULT 1,
+      opened_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `);
+
+  const artCols = db.prepare('PRAGMA table_info(artifacts)').all() as Array<{ name: string }>;
+  const artColNames = new Set(artCols.map((c) => c.name));
+  if (!artColNames.has('title')) {
+    db.exec('ALTER TABLE artifacts ADD COLUMN title TEXT');
+  }
+  if (!artColNames.has('current_version')) {
+    db.exec('ALTER TABLE artifacts ADD COLUMN current_version INTEGER NOT NULL DEFAULT 1');
+  }
+
+  // 8. Artifact versions table (stores structured source_json for incremental revisions)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS artifact_versions (
+      id TEXT PRIMARY KEY,
+      artifact_id TEXT NOT NULL,
+      version INTEGER NOT NULL,
+      parent_version INTEGER,
+      source_json TEXT NOT NULL,
+      rendered_path TEXT NOT NULL,
+      change_summary TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE (artifact_id, version)
     );
   `);
 }

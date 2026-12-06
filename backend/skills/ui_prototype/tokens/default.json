@@ -1,0 +1,17 @@
+{
+  "--ui-bg": "#F8FAFC",
+  "--ui-surface": "#FFFFFF",
+  "--ui-surface-muted": "#F1F5F9",
+  "--ui-ink": "#0F172A",
+  "--ui-muted": "#475569",
+  "--ui-border": "#E2E8F0",
+  "--ui-accent": "#2563EB",
+  "--ui-accent-hover": "#1D4ED8",
+  "--ui-accent-soft": "#DBEAFE",
+  "--ui-on-accent": "#FFFFFF",
+  "--ui-success": "#16A34A",
+  "--ui-warning": "#D97706",
+  "--ui-danger": "#DC2626",
+  "--ui-radius": "10px",
+  "--ui-font": "system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif"
+}

@@ -6,6 +6,8 @@ export interface Citation {
   source: string;
   page?: number | string;
   excerpt?: string;
+  distance?: number;
+  accuracy?: number;
 }
 
 /**
@@ -17,6 +19,7 @@ export interface SourceItem {
   fileName: string;
   page: number;
   highlightedSnippet: string;
+  accuracy?: number;
 }
 
 /**
@@ -58,6 +61,40 @@ export interface ChatAttachment {
 }
 
 /**
+ * Generated artifact attachment emitted by skills/pipelines (HTML, PDF, DOCX, PPTX, image).
+ */
+export interface GeneratedAttachment {
+  id: string;
+  kind: "html" | "pdf" | "docx" | "pptx" | "image";
+  name: string;
+  mime: string;
+  size: number;
+  status: "generating" | "ready" | "failed";
+  version?: number;
+  changeSummary?: string;
+  progress?: { done: number; total: number };
+  url?: string;
+  previewUrl?: string;
+  codeUrl?: string;
+}
+
+export interface ArtifactVersionInfo {
+  id: string;
+  artifactId: string;
+  version: number;
+  parentVersion?: number;
+  changeSummary?: string;
+  createdAt: string;
+  isCurrent: boolean;
+}
+
+export function isGeneratedAttachment(
+  att: ChatAttachment | GeneratedAttachment,
+): att is GeneratedAttachment {
+  return "kind" in att && "status" in att;
+}
+
+/**
  * Single message within a conversation thread.
  */
 export interface Message {
@@ -66,7 +103,7 @@ export interface Message {
   content: string;
   statusText?: string;
   timestamp: string;
-  attachments?: ChatAttachment[];
+  attachments?: Array<ChatAttachment | GeneratedAttachment>;
   citations?: Citation[];
   toolCalls?: ToolCall[];
   feedback?: FeedbackData;

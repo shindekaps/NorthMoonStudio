@@ -1,9 +1,10 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { UploadCloud, FileText, AlertCircle } from "lucide-react";
 import "./DropZone.css";
 
 export interface DropZoneProps {
   onFileDrop?: (file: File) => void;
+  accept?: string;
   isUploading?: boolean;
   uploadProgress?: number; // 0 to 100
   fileName?: string;
@@ -13,6 +14,7 @@ export interface DropZoneProps {
 
 export const DropZone: React.FC<DropZoneProps> = ({
   onFileDrop,
+  accept = ".pdf,application/pdf",
   isUploading = false,
   uploadProgress = 0,
   fileName,
@@ -20,10 +22,18 @@ export const DropZone: React.FC<DropZoneProps> = ({
   error,
 }) => {
   const [isDragOver, setIsDragOver] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const openFilePicker = () => {
+    if (isUploading) return;
+    fileInputRef.current?.click();
+  };
 
   const handleDragOver = (e: React.DragEvent) => {
     e.preventDefault();
-    setIsDragOver(true);
+    if (!isUploading) {
+      setIsDragOver(true);
+    }
   };
 
   const handleDragLeave = () => {
@@ -33,20 +43,55 @@ export const DropZone: React.FC<DropZoneProps> = ({
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragOver(false);
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      onFileDrop?.(e.dataTransfer.files[0]);
+    if (isUploading) return;
+    const droppedFile = e.dataTransfer.files?.[0];
+    if (droppedFile) {
+      onFileDrop?.(droppedFile);
+    }
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const selectedFile = e.target.files?.[0];
+    if (selectedFile) {
+      onFileDrop?.(selectedFile);
+    }
+    e.target.value = "";
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (isUploading) return;
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      openFilePicker();
     }
   };
 
   return (
     <div
       className="dropzone"
+      role="button"
+      tabIndex={isUploading ? -1 : 0}
+      aria-label="Upload PDF document"
+      aria-disabled={isUploading}
       data-over={isDragOver}
+      data-uploading={isUploading}
       data-error={Boolean(error)}
+      onClick={openFilePicker}
+      onKeyDown={handleKeyDown}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept={accept}
+        className="dropzone-input"
+        tabIndex={-1}
+        aria-hidden="true"
+        disabled={isUploading}
+        onChange={handleFileChange}
+      />
       {isUploading ? (
         <div className="dropzone-uploading">
           <div className="dropzone-file-meta">
@@ -66,6 +111,7 @@ export const DropZone: React.FC<DropZoneProps> = ({
           <AlertCircle size={28} className="icon-danger" />
           <div className="dropzone-title">Upload failed</div>
           <div className="dropzone-error-msg">{error}</div>
+          <div className="dropzone-subtitle">Click or drop another PDF to try again</div>
         </div>
       ) : (
         <div className="dropzone-content">

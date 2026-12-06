@@ -1,6 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
-import type { ChatMessageDto, ConversationDto, StoredAttachmentMeta } from './chat.types';
+import type {
+  ChatMessageDto,
+  ConversationDto,
+  GeneratedAttachmentDto,
+  StoredAttachmentMeta,
+} from './chat.types';
 
 /**
  * Handles SQLite persistence for conversations and messages
@@ -140,7 +145,7 @@ export class ConversationsService {
     role: 'user' | 'assistant' | 'system';
     content: string;
     timestamp: string;
-    attachments?: StoredAttachmentMeta[];
+    attachments?: Array<StoredAttachmentMeta | GeneratedAttachmentDto>;
     citations?: any[];
     toolCalls?: any[];
   }): void {
@@ -160,6 +165,39 @@ export class ConversationsService {
       params.citations && params.citations.length > 0 ? JSON.stringify(params.citations) : null,
       params.toolCalls && params.toolCalls.length > 0 ? JSON.stringify(params.toolCalls) : null,
     );
+  }
+
+  /**
+   * Updates an existing attachment (matching `id`) across saved messages in a conversation
+   * so FileCards reflect the latest version (`v2`, `v3`) and size after revisions.
+   */
+  updateMessageAttachment(convId: string, updated: GeneratedAttachmentDto): void {
+    const db = this.databaseService.getDb();
+    const rows = db
+      .prepare('SELECT id, attachments FROM messages WHERE conversation_id = ? AND attachments IS NOT NULL')
+      .all(convId) as Array<{ id: string; attachments: string }>;
+
+    for (const row of rows) {
+      try {
+        const list = JSON.parse(row.attachments) as Array<StoredAttachmentMeta | GeneratedAttachmentDto>;
+        let changed = false;
+        const nextList = list.map((item) => {
+          if (item.id === updated.id) {
+            changed = true;
+            return { ...item, ...updated };
+          }
+          return item;
+        });
+        if (changed) {
+          db.prepare('UPDATE messages SET attachments = ? WHERE id = ?').run(
+            JSON.stringify(nextList),
+            row.id,
+          );
+        }
+      } catch {
+        // Ignore malformed JSON rows
+      }
+    }
   }
 
   /** Returns ordered `{ role, content }` turns for a conversation. */

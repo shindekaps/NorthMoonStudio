@@ -18,6 +18,8 @@ export interface DocumentItem {
   status: "indexing" | "indexed" | "failed";
   pages: number;
   chunks: DocumentChunk[];
+  hasFile?: boolean;
+  fileUrl?: string;
 }
 
 /**

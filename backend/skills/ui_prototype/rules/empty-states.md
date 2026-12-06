@@ -1,0 +1,2 @@
+- Include one `.empty` state block explaining what appears here and offering one clear primary `.btn .btn-primary` CTA.
+- Include one `.skeleton` loading placeholder row or card so loading states are represented.

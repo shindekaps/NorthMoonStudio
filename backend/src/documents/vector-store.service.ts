@@ -86,6 +86,40 @@ export class VectorStoreService implements OnModuleInit {
     }
   }
 
+  /** Returns chunks belonging to a specific document (ranked by vector similarity if `queryVector` is provided). */
+  async getChunksByDocumentId(
+    documentId: string,
+    queryVector?: number[],
+    limit = 12,
+  ): Promise<VectorSearchResult[]> {
+    const table = await this.getTable();
+    if (!table) return [];
+    const safeId = documentId.replace(/[^a-zA-Z0-9_-]/g, '');
+    if (!safeId) return [];
+
+    try {
+      const results = queryVector
+        ? await table
+            .vectorSearch(queryVector)
+            .where(`documentId = '${safeId}'`)
+            .limit(limit)
+            .toArray()
+        : await table.query().where(`documentId = '${safeId}'`).limit(limit).toArray();
+
+      return results.map((r: any) => ({
+        id: String(r.id),
+        documentId: String(r.documentId),
+        documentName: String(r.documentName),
+        page: Number(r.page),
+        text: String(r.text),
+        distance: typeof r._distance === 'number' ? Number(r._distance) : 0.2,
+      }));
+    } catch (err: any) {
+      this.logger.error(`Error fetching chunks for ${safeId}: ${err.message}`);
+      return [];
+    }
+  }
+
   /** Deletes all vector chunks belonging to a given document ID. */
   async deleteByDocumentId(documentId: string): Promise<void> {
     const table = await this.getTable();

@@ -10,6 +10,7 @@ import type {
   Citation,
   Conversation,
   DocumentItem,
+  GeneratedAttachment,
   MemoryRule,
   Message,
   ToastNotification,
@@ -18,12 +19,15 @@ import type {
 
 export interface UseChatStreamOptions {
   activeConversation: Conversation;
+  activeArtifactId?: string;
   setConversations: React.Dispatch<React.SetStateAction<Conversation[]>>;
   documents: DocumentItem[];
+  setDocuments?: React.Dispatch<React.SetStateAction<DocumentItem[]>>;
   memoryRules: MemoryRule[];
   settings: AppSettings;
   showScrollBottom: boolean;
   scrollToBottom: (smooth?: boolean) => void;
+  onArtifactUpdated?: (attachment: GeneratedAttachment) => void;
   showToast: (
     status: ToastNotification["status"],
     message: string,
@@ -38,12 +42,15 @@ export interface UseChatStreamOptions {
  */
 export function useChatStream({
   activeConversation,
+  activeArtifactId,
   setConversations,
   documents,
+  setDocuments,
   memoryRules,
   settings,
   showScrollBottom,
   scrollToBottom,
+  onArtifactUpdated,
   showToast,
 }: UseChatStreamOptions) {
   const [isStreaming, setIsStreaming] = useState(false);
@@ -59,8 +66,17 @@ export function useChatStream({
   }, []);
 
   const sendMessage = useCallback(
-    async (text: string, attachments?: ChatAttachment[]) => {
-      if ((!text.trim() && (!attachments || attachments.length === 0)) || isStreaming) {
+    async (
+      text: string,
+      attachments?: ChatAttachment[],
+      options?: { imageGeneration?: boolean; selectedDocumentIds?: string[] },
+    ) => {
+      if (
+        (!text.trim() &&
+          (!attachments || attachments.length === 0) &&
+          (!options?.selectedDocumentIds || options.selectedDocumentIds.length === 0)) ||
+        isStreaming
+      ) {
         return;
       }
 
@@ -120,6 +136,9 @@ export function useChatStream({
           temperature: settings.temperature,
           systemPrompt: settings.systemPrompt,
           ragEnabled: isRagEnabled,
+          imageGeneration: options?.imageGeneration,
+          activeArtifactId,
+          selectedDocumentIds: options?.selectedDocumentIds,
           attachments,
           signal: abortControllerRef.current.signal,
           onChunk: (delta: string) => {
@@ -176,11 +195,55 @@ export function useChatStream({
                 return {
                   ...c,
                   messages: c.messages.map((m) =>
-                    m.id === assistantMsgId ? { ...m, toolCalls: [tool] } : m,
+                    m.id === assistantMsgId
+                      ? { ...m, toolCalls: [...(m.toolCalls || []), tool] }
+                      : m,
                   ),
                 };
               }),
             );
+          },
+          onAttachment: (att) => {
+            setConversations((prev) =>
+              prev.map((c) => {
+                if (c.id !== targetConvId) return c;
+                return {
+                  ...c,
+                  messages: c.messages.map((m) => {
+                    const existing = m.attachments || [];
+                    const idx = existing.findIndex((a) => a.id === att.id);
+                    if (m.id === assistantMsgId) {
+                      const nextAtts =
+                        idx >= 0
+                          ? existing.map((a, i) => (i === idx ? att : a))
+                          : [...existing, att];
+                      return { ...m, attachments: nextAtts };
+                    }
+                    if (idx >= 0) {
+                      return {
+                        ...m,
+                        attachments: existing.map((a, i) => (i === idx ? att : a)),
+                      };
+                    }
+                    return m;
+                  }),
+                };
+              }),
+            );
+            onArtifactUpdated?.(att);
+          },
+          onDocumentsUpdated: (updatedDocs) => {
+            if (!setDocuments || !updatedDocs.length) return;
+            setDocuments((prev) => {
+              const merged = [...prev];
+              for (const d of updatedDocs) {
+                const idx = merged.findIndex((x) => x.id === d.id);
+                if (idx >= 0) merged[idx] = d;
+                else merged.unshift(d);
+              }
+              storageService.saveDocuments(merged);
+              return merged;
+            });
           },
           onDone: () => {
             setIsStreaming(false);
@@ -210,9 +273,21 @@ export function useChatStream({
         setPendingToolApproval(detectedTool);
       }
 
-      const citations: Citation[] = isRagEnabled
-        ? ragService.searchDocuments(text, documents)
-        : [];
+      const citations: Citation[] = options?.selectedDocumentIds?.length
+        ? documents
+            .filter((d) => options.selectedDocumentIds?.includes(d.id))
+            .flatMap((d) =>
+              (d.chunks || []).slice(0, 5).map((ch, idx) => ({
+                index: idx + 1,
+                source: d.name,
+                page: ch.page,
+                excerpt: ch.text,
+                accuracy: 95,
+              })),
+            )
+        : isRagEnabled && !options?.imageGeneration
+          ? ragService.searchDocuments(text, documents)
+          : [];
       if (citations.length > 0) {
         setConversations((prev) =>
           prev.map((c) => {
@@ -312,12 +387,15 @@ export function useChatStream({
     [
       isStreaming,
       activeConversation,
+      activeArtifactId,
       setConversations,
+      setDocuments,
       settings,
       documents,
       memoryRules,
       showScrollBottom,
       scrollToBottom,
+      onArtifactUpdated,
       showToast,
     ],
   );

@@ -14,7 +14,7 @@
 .msg-assistant {
   max-width: var(--measure);
   color: var(--color-ink);
-  font: 400 var(--text-reading) / 1.65 var(--font-serif);
+  font: 400 var(--text-base) / 1.65 var(--font-sans);
   word-break: break-word;
 }
 
@@ -27,19 +27,19 @@
 }
 
 .msg-assistant h1 {
-  font: 600 var(--text-xl) / 1.3 var(--font-serif);
+  font: 600 var(--text-xl) / 1.3 var(--font-heading);
   margin: 1.2em 0 0.4em;
   color: var(--color-ink);
 }
 
 .msg-assistant h2 {
-  font: 600 var(--text-lg) / 1.3 var(--font-serif);
+  font: 600 var(--text-lg) / 1.3 var(--font-heading);
   margin: 1em 0 0.3em;
   color: var(--color-ink);
 }
 
 .msg-assistant h3 {
-  font: 600 var(--text-reading) / 1.3 var(--font-serif);
+  font: 600 var(--text-reading) / 1.3 var(--font-heading);
   margin: 0.8em 0 0.2em;
   color: var(--color-ink);
 }

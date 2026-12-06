@@ -17,6 +17,26 @@ export interface StoredAttachmentMeta {
   mimeType: string;
   size: number;
   previewUrl?: string;
+  documentId?: string;
+  fileUrl?: string;
+}
+
+/**
+ * Generated artifact attachment shape (HTML, PDF, DOCX, PPTX, image) per Section 13.4.
+ */
+export interface GeneratedAttachmentDto {
+  id: string;
+  kind: 'html' | 'pdf' | 'docx' | 'pptx' | 'image';
+  name: string;
+  mime: string;
+  size: number;
+  status: 'generating' | 'ready' | 'failed';
+  version?: number;
+  changeSummary?: string;
+  progress?: { done: number; total: number };
+  url?: string;
+  previewUrl?: string;
+  codeUrl?: string;
 }
 
 /**
@@ -28,7 +48,7 @@ export interface ChatMessageDto {
   role: 'user' | 'assistant' | 'system';
   content: string;
   timestamp: string;
-  attachments?: StoredAttachmentMeta[];
+  attachments?: Array<StoredAttachmentMeta | GeneratedAttachmentDto>;
   citations?: any[];
   toolCalls?: any[];
   feedback?: any;
@@ -57,5 +77,8 @@ export interface StreamChatDto {
   temperature?: number;
   systemPrompt?: string;
   ragEnabled?: boolean;
+  imageGeneration?: boolean;
+  activeArtifactId?: string;
+  selectedDocumentIds?: string[];
   attachments?: ChatAttachmentDto[];
 }

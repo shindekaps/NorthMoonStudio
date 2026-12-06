@@ -36,3 +36,4 @@ python server.py
 - **Image Endpoint URL:**
   - Leave blank (or `http://127.0.0.1:7860`) if your NestJS backend runs directly on Windows.
   - Set `http://host.docker.internal:7860` (or use the updated `docker-compose.yml`) if your backend runs in Docker.
+.\.venv\Scripts\python.exe server.py

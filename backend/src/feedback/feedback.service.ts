@@ -15,6 +15,8 @@ export interface FeedbackRecord {
   comment?: string;
   approvedForTraining: boolean;
   containsSensitive: boolean;
+  skillId?: string;
+  injectedChunks?: string[];
 }
 
 /**
@@ -43,6 +45,8 @@ export class FeedbackService {
       comment: r.comment,
       approvedForTraining: Boolean(r.approved_for_training),
       containsSensitive: Boolean(r.contains_sensitive),
+      skillId: r.skill_id ?? undefined,
+      injectedChunks: r.injected_chunks ? JSON.parse(r.injected_chunks) : undefined,
     }));
   }
 
@@ -57,15 +61,22 @@ export class FeedbackService {
     rating: number;
     correctedAnswer?: string;
     comment?: string;
+    skillId?: string;
+    injectedChunks?: string[];
   }): FeedbackRecord {
     const db = this.databaseService.getDb();
     const approved = data.rating === 1 ? 1 : 0;
+    const chunksJson =
+      data.injectedChunks && data.injectedChunks.length > 0
+        ? JSON.stringify(data.injectedChunks)
+        : null;
 
     const res = db.prepare(`
       INSERT INTO feedback (
         conversation_id, message_id, model, system_prompt, user_prompt,
-        model_answer, rating, corrected_answer, comment, approved_for_training, contains_sensitive
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+        model_answer, rating, corrected_answer, comment, approved_for_training, contains_sensitive,
+        skill_id, injected_chunks
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
     `).run(
       data.conversationId,
       data.messageId,
@@ -77,6 +88,8 @@ export class FeedbackService {
       data.correctedAnswer || null,
       data.comment || null,
       approved,
+      data.skillId ?? null,
+      chunksJson,
     );
 
     return {
@@ -93,7 +106,23 @@ export class FeedbackService {
       comment: data.comment,
       approvedForTraining: Boolean(approved),
       containsSensitive: false,
+      skillId: data.skillId,
+      injectedChunks: data.injectedChunks,
     };
+  }
+
+  /** Aggregates thumbs-down counts per `skill_id` so weak skills show up in data. */
+  getWeakSkillsSummary(): Array<{ skillId: string; thumbsDownCount: number }> {
+    const db = this.databaseService.getDb();
+    return db
+      .prepare(`
+        SELECT skill_id as skillId, COUNT(*) as thumbsDownCount
+        FROM feedback
+        WHERE rating = -1 AND skill_id IS NOT NULL
+        GROUP BY skill_id
+        ORDER BY thumbsDownCount DESC
+      `)
+      .all() as Array<{ skillId: string; thumbsDownCount: number }>;
   }
 
   /** Toggles the `approved_for_training` flag for a feedback row. */

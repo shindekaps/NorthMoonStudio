@@ -71,7 +71,14 @@ export function Topbar({
         </button>
 
         <div className="brand-logo" onClick={() => onSelectTab("chat")} role="button">
-          NorthMoon Studio
+          <img
+            src="/northmoon-logo.jpeg"
+            alt="NorthMoon Studio logo"
+            width={28}
+            height={28}
+            className="brand-logo-icon"
+          />
+          <span>NorthMoon Studio</span>
         </div>
 
         <nav className="topbar-nav">
@@ -144,16 +151,18 @@ export function Topbar({
               onSelectModel={onSelectModel}
             />
 
-            <button
-              type="button"
-              className={`topbar-sources-btn ${isSourcesOpen ? "active" : ""}`}
-              onClick={onToggleSources}
-              title="Toggle sources panel"
-              aria-label="Toggle sources panel"
-            >
-              <BookOpen size={16} />
-              <span>Sources ({sourcesCount})</span>
-            </button>
+            {sourcesCount > 0 && (
+              <button
+                type="button"
+                className={`topbar-sources-btn ${isSourcesOpen ? "active" : ""}`}
+                onClick={onToggleSources}
+                title="Toggle sources panel"
+                aria-label="Toggle sources panel"
+              >
+                <BookOpen size={16} />
+                <span>Sources ({sourcesCount})</span>
+              </button>
+            )}
           </>
         )}
 

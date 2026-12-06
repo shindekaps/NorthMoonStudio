@@ -14,7 +14,7 @@ import { DocumentsPage } from "./pages/DocumentsPage";
 import { FeedbackReviewPage } from "./pages/FeedbackReviewPage";
 import { MemoryPage } from "./pages/MemoryPage";
 import { SettingsPage } from "./pages/SettingsPage";
-import type { AppTab } from "./types";
+import type { AppTab, GeneratedAttachment } from "./types";
 import "./App.css";
 
 /**
@@ -24,9 +24,10 @@ import "./App.css";
 export function App() {
   const [activeTab, setActiveTab] = useState<AppTab>("chat");
   const [isSourcesOpen, setIsSourcesOpen] = useState(false);
+  const [activeArtifact, setActiveArtifact] = useState<GeneratedAttachment | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
-  const { theme, toggleTheme } = useTheme("light");
+  const { theme, toggleTheme } = useTheme("dark");
   const { toastNotification, showToast, dismissToast } = useToast();
   const { scrollAreaRef, showScrollBottom, handleScroll, scrollToBottom } = useAutoScroll();
 
@@ -46,6 +47,8 @@ export function App() {
     setSettings,
     selectSession,
     createNewChat,
+    renameConversation,
+    deleteConversation,
     updateConversationModel,
     ensureValidModel,
     toggleRagEnabled,
@@ -70,12 +73,19 @@ export function App() {
     denyTool,
   } = useChatStream({
     activeConversation,
+    activeArtifactId: activeArtifact?.id,
     setConversations,
     documents,
+    setDocuments,
     memoryRules,
     settings,
     showScrollBottom,
     scrollToBottom,
+    onArtifactUpdated: (updatedAtt) => {
+      setActiveArtifact((curr) =>
+        curr && curr.id === updatedAtt.id ? { ...curr, ...updatedAtt } : curr,
+      );
+    },
     showToast,
   });
 
@@ -84,6 +94,8 @@ export function App() {
       selectSession(id);
       setActiveTab("chat");
       setIsMobileMenuOpen(false);
+      setIsSourcesOpen(false);
+      setActiveArtifact(null);
     },
     [selectSession],
   );
@@ -92,6 +104,8 @@ export function App() {
     void createNewChat();
     setActiveTab("chat");
     setIsMobileMenuOpen(false);
+    setIsSourcesOpen(false);
+    setActiveArtifact(null);
   }, [createNewChat]);
 
   useKeyboardShortcuts({
@@ -120,9 +134,12 @@ export function App() {
           await updateConversationModel(m.id);
           void loadModels();
         }}
-        isSourcesOpen={isSourcesOpen}
+        isSourcesOpen={isSourcesOpen && activeSources.length > 0}
         sourcesCount={activeSources.length}
-        onToggleSources={() => setIsSourcesOpen((prev) => !prev)}
+        onToggleSources={() => {
+          setActiveArtifact(null);
+          setIsSourcesOpen((prev) => !prev);
+        }}
         theme={theme}
         onToggleTheme={toggleTheme}
       />
@@ -161,10 +178,12 @@ export function App() {
           conversations={conversations}
           activeConversation={activeConversation}
           activeConversationId={activeConversationId}
+          documents={documents}
           activeSources={activeSources}
           isStreaming={isStreaming}
           ragEnabled={settings.ragEnabled !== false}
-          isSourcesOpen={isSourcesOpen}
+          isSourcesOpen={isSourcesOpen && activeSources.length > 0}
+          activeArtifact={activeArtifact}
           isMobileMenuOpen={isMobileMenuOpen}
           showScrollBottom={showScrollBottom}
           scrollAreaRef={scrollAreaRef}
@@ -172,10 +191,24 @@ export function App() {
           onScrollToBottom={() => scrollToBottom(true)}
           onSelectSession={handleSelectSession}
           onNewChat={handleNewChat}
+          onRenameSession={(id, title) => {
+            void renameConversation(id, title);
+          }}
+          onDeleteSession={(id) => {
+            setIsSourcesOpen(false);
+            setActiveArtifact(null);
+            void deleteConversation(id);
+          }}
           onOpenMemory={() => setActiveTab("memory")}
           onOpenSettings={() => setActiveTab("settings")}
           onCloseMobileMenu={() => setIsMobileMenuOpen(false)}
           onCloseSources={() => setIsSourcesOpen(false)}
+          onOpenArtifact={(att) => {
+            setIsSourcesOpen(false);
+            setActiveArtifact(att);
+          }}
+          onCloseArtifact={() => setActiveArtifact(null)}
+          onArtifactChange={(updated) => setActiveArtifact(updated)}
           onSendMessage={sendMessage}
           onStopStreaming={stopStreaming}
           onRegenerate={regenerateLastMessage}

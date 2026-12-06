@@ -1,5 +1,6 @@
-import { Body, Controller, Get, NotFoundException, Param, Post, Res } from '@nestjs/common';
+import { Body, Controller, Get, NotFoundException, Param, Post, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
+import * as path from 'path';
 import { PdfGenerationService } from './pdf-generation.service';
 import type { GeneratePdfDto } from './pdf-generation.types';
 
@@ -16,12 +17,22 @@ export class PdfGenerationController {
   }
 
   @Get('file/:filename')
-  servePdf(@Param('filename') filename: string, @Res() res: Response) {
+  servePdf(
+    @Param('filename') filename: string,
+    @Query('download') download: string | undefined,
+    @Res() res: Response,
+  ) {
     const filePath = this.pdfGenerationService.getPdfFilePath(filename);
     if (!filePath) {
       throw new NotFoundException('Generated PDF not found');
     }
     res.setHeader('Content-Type', 'application/pdf');
+    if (download === '1' || download === 'true') {
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${path.basename(filePath)}"`,
+      );
+    }
     return res.sendFile(filePath);
   }
 }

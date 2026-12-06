@@ -4,12 +4,14 @@ import { StatusBadge } from "../components/StatusBadge/StatusBadge";
 import { Button } from "../components/button/Button";
 import { TextInput } from "../components/TextInput/TextInput";
 import type { DocumentItem, Citation } from "../types";
-import { ragService } from "../services/rag";
+import { getCitationAccuracy, ragService } from "../services/rag";
 import { storageService } from "../services/storage";
 import { apiService } from "../services/api";
+import { triggerSafeDownload } from "../utils/download";
 import {
   FileText,
   Trash2,
+  Download,
   Layers,
   Database,
   Sparkles,
@@ -62,10 +64,6 @@ export const DocumentsPage: React.FC<DocumentsPageProps> = ({
     activeGrounding: boolean;
   } | null>(null);
 
-  useEffect(() => {
-    loadRagStats();
-  }, [documents.length]);
-
   const loadRagStats = async () => {
     try {
       const stats = await apiService.getRagStats();
@@ -74,6 +72,19 @@ export const DocumentsPage: React.FC<DocumentsPageProps> = ({
       // Backend not running yet
     }
   };
+
+  useEffect(() => {
+    let cancelled = false;
+    apiService
+      .getRagStats()
+      .then((stats) => {
+        if (!cancelled) setRagStats(stats);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [documents.length]);
 
   // 1. Handle PDF Upload
   const handleFileDrop = async (file: File) => {
@@ -135,8 +146,9 @@ export const DocumentsPage: React.FC<DocumentsPageProps> = ({
       setUploadProgress(0);
       setCurrentFile(null);
       loadRagStats();
-    } catch (err: any) {
-      setUploadError(err.message || "Failed to extract and index PDF.");
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Failed to extract and index PDF.";
+      setUploadError(msg);
       const cleaned = updated.filter((d) => d.id !== newDocId);
       onDocumentsChange(cleaned);
       storageService.saveDocuments(cleaned);
@@ -160,8 +172,9 @@ export const DocumentsPage: React.FC<DocumentsPageProps> = ({
       setNoteSuccess(true);
       setTimeout(() => setNoteSuccess(false), 3000);
       loadRagStats();
-    } catch (err: any) {
-      alert(`Error indexing note: ${err.message}`);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Unknown error";
+      alert(`Error indexing note: ${msg}`);
     } finally {
       setIsIndexingText(false);
     }
@@ -359,18 +372,24 @@ export const DocumentsPage: React.FC<DocumentsPageProps> = ({
                 </div>
               ) : (
                 <div className="rag-results-list">
-                  {testResults.map((r, idx) => (
-                    <div key={idx} className="rag-result-item">
-                      <div className="rag-result-head">
-                        <span className="rag-result-source">
-                          <FileText size={14} />
-                          {r.source} (Page {r.page})
-                        </span>
-                        <span className="rag-result-badge">Rank #{r.index}</span>
+                  {testResults.map((r, idx) => {
+                    const accuracy = getCitationAccuracy(r);
+                    return (
+                      <div key={idx} className="rag-result-item">
+                        <div className="rag-result-head">
+                          <span className="rag-result-source">
+                            <FileText size={14} />
+                            {r.source} (Page {r.page})
+                          </span>
+                          <span className="rag-result-badge">
+                            Rank #{r.index}
+                            {typeof accuracy === "number" ? ` · ${accuracy}% match` : ""}
+                          </span>
+                        </div>
+                        <p className="rag-result-excerpt">&ldquo;{r.excerpt}&rdquo;</p>
                       </div>
-                      <p className="rag-result-excerpt">&ldquo;{r.excerpt}&rdquo;</p>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -430,6 +449,17 @@ export const DocumentsPage: React.FC<DocumentsPageProps> = ({
                   />
                 </div>
                 <div className="col-actions">
+                  {doc.fileUrl && (
+                    <Button
+                      variant="quiet"
+                      size="sm"
+                      onClick={() => void triggerSafeDownload(`${doc.fileUrl}?download=1`, doc.name)}
+                      aria-label={`Download ${doc.name}`}
+                      title="Download saved PDF"
+                    >
+                      <Download size={14} />
+                    </Button>
+                  )}
                   <Button
                     variant="quiet"
                     size="sm"

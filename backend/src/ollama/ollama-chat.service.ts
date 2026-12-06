@@ -1,9 +1,12 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { OllamaModelsService } from './ollama-models.service';
 import { OllamaVisionService } from './ollama-vision.service';
-import type { VisualDesignSpecJson } from '../pdf-generation/design-spec.template';
+import { GpuPriority, GpuSchedulerService } from './gpu-scheduler.service';
 import type {
+  CompleteParams,
+  CompleteResult,
   OllamaChatMessage,
+  OllamaFormat,
   OllamaToolCall,
   OllamaToolDefinition,
   StreamChatParams,
@@ -22,7 +25,120 @@ export class OllamaChatService {
   constructor(
     private readonly modelsService: OllamaModelsService,
     private readonly visionService: OllamaVisionService,
+    private readonly gpuScheduler: GpuSchedulerService,
   ) {}
+
+  private logCompletionTelemetry(
+    label: string,
+    numCtx: number,
+    numPredict: number | undefined,
+    data: { prompt_eval_count?: number; eval_count?: number; done_reason?: string },
+  ): {
+    promptTokens?: number;
+    outputTokens?: number;
+    doneReason?: string;
+    outputCut: boolean;
+    promptTruncated: boolean;
+  } {
+    const promptTokens =
+      typeof data?.prompt_eval_count === 'number' ? data.prompt_eval_count : undefined;
+    const outputTokens = typeof data?.eval_count === 'number' ? data.eval_count : undefined;
+    const doneReason = typeof data?.done_reason === 'string' ? data.done_reason : undefined;
+    const outputCut = doneReason === 'length';
+    const promptTruncated = promptTokens !== undefined && promptTokens >= numCtx - 32;
+
+    this.logger.log(
+      `[${label}] done_reason=${doneReason ?? 'unknown'} prompt=${promptTokens ?? 'n/a'}/${numCtx} output=${outputTokens ?? 'n/a'}/${numPredict ?? 'unbounded'}`,
+    );
+    if (outputCut) {
+      this.logger.warn(`[${label}] hit num_predict=${numPredict}; output is cut off`);
+    }
+    if (promptTruncated) {
+      this.logger.warn(
+        `[${label}] prompt used ${promptTokens}/${numCtx}; start of prompt probably dropped`,
+      );
+    } else if (promptTokens !== undefined && promptTokens >= Math.floor(numCtx * 0.8)) {
+      this.logger.warn(`[${label}] prompt used ${promptTokens}/${numCtx} (>80% of num_ctx)`);
+    }
+
+    return { promptTokens, outputTokens, doneReason, outputCut, promptTruncated };
+  }
+
+  /**
+   * Runs a non-streaming completion through the GPU priority scheduler (or CPU when `numGpu === 0`)
+   * and returns full text + token/truncation telemetry (`done_reason`, `promptTokens`, etc.).
+   */
+  async completeDetailed(params: CompleteParams): Promise<CompleteResult> {
+    const {
+      model,
+      messages,
+      format,
+      priority = GpuPriority.TOOL,
+      label = 'complete',
+      timeoutMs = 120_000,
+    } = params;
+
+    const opts = params.options ?? {};
+    const temperature = opts.temperature ?? params.temperature ?? 0.2;
+    const numPredict = opts.num_predict ?? params.numPredict ?? 1024;
+    const numCtx = opts.num_ctx ?? params.numCtx ?? 16384;
+    const repeatPenalty = opts.repeat_penalty ?? params.repeatPenalty ?? 1.05;
+    const topP = opts.top_p ?? params.topP;
+    const think = params.think ?? false;
+    const numGpu = opts.num_gpu ?? params.numGpu;
+
+    const runRequest = async (): Promise<CompleteResult> => {
+      const res = await fetch(`${this.baseUrl}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model,
+          ...(format ? { format } : {}),
+          stream: false,
+          think,
+          keep_alive: '30m',
+          options: {
+            temperature,
+            num_ctx: numCtx,
+            num_predict: numPredict,
+            repeat_penalty: repeatPenalty,
+            ...(topP !== undefined ? { top_p: topP } : {}),
+            ...(numGpu !== undefined ? { num_gpu: numGpu } : {}),
+          },
+          messages,
+        }),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+
+      if (!res.ok) {
+        const errText = await res.text();
+        throw new Error(`Ollama /api/chat ${res.status}: ${errText}`);
+      }
+      const data = await res.json();
+      const telemetry = this.logCompletionTelemetry(label, numCtx, numPredict, data);
+      return {
+        text: (data?.message?.content || '').trim(),
+        doneReason: telemetry.doneReason,
+        promptTokens: telemetry.promptTokens,
+        outputTokens: telemetry.outputTokens,
+        outputCut: telemetry.outputCut,
+        promptTruncated: telemetry.promptTruncated,
+      };
+    };
+
+    if (numGpu === 0) {
+      return runRequest();
+    }
+    return this.gpuScheduler.runOnGpu(model, priority, label, runRequest);
+  }
+
+  /**
+   * Runs a non-streaming completion through the GPU priority scheduler
+   * (used for query rewriting, RAG judgment, doc card summaries, and coder delegation).
+   */
+  async complete(params: CompleteParams): Promise<string> {
+    return (await this.completeDetailed(params)).text;
+  }
 
   /**
    * Streams chat completion tokens from Ollama `/api/chat` and handles native tool-call rounds.
@@ -33,15 +149,18 @@ export class OllamaChatService {
     messages,
     systemPrompt,
     temperature = 0.7,
+    numCtx = 16384,
+    numPredict = 4096,
+    repeatPenalty = 1.05,
+    topP,
+    think = false,
+    format,
     tools,
     onToolCalls,
     onChunk,
     onDone,
     onError,
   }: StreamChatParams) {
-    // Ensure any previously loaded chat model is unloaded from GPU VRAM before loading `model`
-    await this.modelsService.unloadOtherModels(model);
-
     // Check model capabilities once for both vision and native tool-calling support
     const hasImages = messages.some((m) => Array.isArray(m.images) && m.images.length > 0);
     const needsCapCheck = hasImages || (Array.isArray(tools) && tools.length > 0);
@@ -53,6 +172,7 @@ export class OllamaChatService {
       const current = models.find((m) => m.id === model);
       supportsVision = Boolean(
         current?.capabilities?.includes('vision') ||
+          model.toLowerCase().includes('vl') ||
           model.toLowerCase().includes('gemma') ||
           model.toLowerCase().includes('vision') ||
           model.toLowerCase().includes('llava'),
@@ -61,7 +181,7 @@ export class OllamaChatService {
     }
 
     // If any message carries images and the chosen model lacks vision, extract text/details
-    // using a vision-capable model (e.g. gemma4:e4b) so non-vision models still understand them.
+    // via `OllamaVisionService` (which acquires the GPU scheduler at TOOL priority) first.
     let preparedMessages: OllamaChatMessage[] = [...messages];
     if (hasImages && !supportsVision) {
       preparedMessages = await Promise.all(
@@ -79,6 +199,59 @@ export class OllamaChatService {
     }
 
     const activeTools = supportsTools && tools && tools.length > 0 ? tools : undefined;
+
+    await this.executeStreamLoop({
+      model,
+      preparedMessages,
+      systemPrompt,
+      temperature,
+      numCtx,
+      numPredict,
+      repeatPenalty,
+      topP,
+      think,
+      format,
+      activeTools,
+      onToolCalls,
+      onChunk,
+      onDone,
+      onError,
+    });
+  }
+
+  private async executeStreamLoop({
+    model,
+    preparedMessages,
+    systemPrompt,
+    temperature,
+    numCtx,
+    numPredict,
+    repeatPenalty,
+    topP,
+    think,
+    format,
+    activeTools,
+    onToolCalls,
+    onChunk,
+    onDone,
+    onError,
+  }: {
+    model: string;
+    preparedMessages: OllamaChatMessage[];
+    systemPrompt?: string;
+    temperature: number;
+    numCtx: number;
+    numPredict: number;
+    repeatPenalty: number;
+    topP?: number;
+    think: boolean;
+    format?: OllamaFormat;
+    activeTools?: OllamaToolDefinition[];
+    onToolCalls?: StreamChatParams['onToolCalls'];
+    onChunk: StreamChatParams['onChunk'];
+    onDone: StreamChatParams['onDone'];
+    onError: StreamChatParams['onError'];
+  }) {
     const maxToolRounds = 3;
 
     try {
@@ -88,12 +261,16 @@ export class OllamaChatService {
           messages: systemPrompt
             ? [{ role: 'system', content: systemPrompt }, ...preparedMessages]
             : preparedMessages,
+          ...(format ? { format } : {}),
           stream: true,
+          think,
           keep_alive: '30m',
           options: {
             temperature,
-            num_ctx: 16384,
-            repeat_penalty: 1.15,
+            num_ctx: numCtx,
+            num_predict: numPredict,
+            repeat_penalty: repeatPenalty,
+            ...(topP !== undefined ? { top_p: topP } : {}),
           },
         };
 
@@ -102,61 +279,75 @@ export class OllamaChatService {
           chatPayload.tools = activeTools;
         }
 
-        const response = await fetch(`${this.baseUrl}/api/chat`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(chatPayload),
-        });
-
-        if (!response.ok || !response.body) {
-          throw new Error(`Ollama chat error: HTTP ${response.status} ${response.statusText}`);
-        }
-
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
         let assistantContent = '';
         let bufferingPotentialToolJson = Boolean(activeTools && round < maxToolRounds);
         let flushedBuffer = false;
         const pendingToolCalls: OllamaToolCall[] = [];
 
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
+        // Acquire the GPU lock ONLY for the Ollama HTTP inference round, releasing it
+        // before running `onToolCalls` (so GPU tools like `generate_image` or `write_code`
+        // can acquire `GpuSchedulerService` without deadlocking).
+        await this.gpuScheduler.runOnGpu(
+          model,
+          GpuPriority.INTERACTIVE,
+          'streamChat',
+          async () => {
+            const response = await fetch(`${this.baseUrl}/api/chat`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(chatPayload),
+            });
 
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split('\n');
-          buffer = lines.pop() || '';
+            if (!response.ok || !response.body) {
+              throw new Error(`Ollama chat error: HTTP ${response.status} ${response.statusText}`);
+            }
 
-          for (const line of lines) {
-            const trimmed = line.trim();
-            if (!trimmed) continue;
-            try {
-              const parsed = JSON.parse(trimmed);
-              if (Array.isArray(parsed.message?.tool_calls) && parsed.message.tool_calls.length > 0) {
-                pendingToolCalls.push(...parsed.message.tool_calls);
-              }
-              if (parsed.message?.content) {
-                assistantContent += parsed.message.content;
-                if (bufferingPotentialToolJson && !flushedBuffer) {
-                  const lead = assistantContent.trimStart();
-                  if (lead.length > 0 && !lead.startsWith('{') && !lead.startsWith('```')) {
-                    // Clearly normal prose, not a JSON tool call — flush buffered prefix and stream live
-                    flushedBuffer = true;
-                    onChunk(assistantContent);
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = '';
+
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+
+              buffer += decoder.decode(value, { stream: true });
+              const lines = buffer.split('\n');
+              buffer = lines.pop() || '';
+
+              for (const line of lines) {
+                const trimmed = line.trim();
+                if (!trimmed) continue;
+                try {
+                  const parsed = JSON.parse(trimmed);
+                  if (Array.isArray(parsed.message?.tool_calls) && parsed.message.tool_calls.length > 0) {
+                    pendingToolCalls.push(...parsed.message.tool_calls);
                   }
-                } else {
-                  onChunk(parsed.message.content);
+                  if (parsed.message?.content) {
+                    assistantContent += parsed.message.content;
+                    if (bufferingPotentialToolJson && !flushedBuffer) {
+                      const lead = assistantContent.trimStart();
+                      const mightBeJsonTool =
+                        lead.startsWith('{') ||
+                        (lead.startsWith('```') && (lead.length < 16 || /^```(?:json)?\s*\{/i.test(lead)));
+                      if (lead.length > 0 && !mightBeJsonTool) {
+                        flushedBuffer = true;
+                        onChunk(assistantContent);
+                      }
+                    } else {
+                      onChunk(parsed.message.content);
+                    }
+                  }
+                  if (parsed.done) {
+                    this.logCompletionTelemetry(`streamChat:r${round}`, numCtx, numPredict, parsed);
+                    break;
+                  }
+                } catch {
+                  // Wait for rest of JSON chunk
                 }
               }
-              if (parsed.done) {
-                break;
-              }
-            } catch {
-              // Wait for rest of JSON chunk
             }
-          }
-        }
+          },
+        );
 
         // Handle models that emit tool calls as plain JSON text inside `message.content`
         if (pendingToolCalls.length === 0 && activeTools && round < maxToolRounds) {
@@ -235,109 +426,5 @@ export class OllamaChatService {
       return null;
     }
     return null;
-  }
-
-  /**
-   * Prompts Ollama in structured JSON mode (`format: "json"`) to invent a fresh,
-   * domain-specific visual design specification (custom color palette, brief,
-   * typography, screens, components, interactions, and accessibility rules).
-   */
-  async generateVisualDesignSpecJson(
-    userPrompt: string,
-    model: string,
-    conversationContext?: string,
-  ): Promise<VisualDesignSpecJson | null> {
-    const schemaInstruction = `You are a senior product & UI/UX designer. Invent a fresh, original, domain-specific Visual Design Specification as a single valid JSON object (no markdown fences, JSON only).
-Choose an original color palette, typography, principles, screen breakdown, components, and accessibility rules specifically tailored to the user's request—do NOT copy generic defaults.
-If the user asks for changes, improvements, or more color scheme options, you MUST change the primary palette to a distinctly different scheme AND populate "alternativePalettes" with 3–4 distinct color scheme options.
-
-Required JSON schema:
-{
-  "appName": "string",
-  "subtitle": "string",
-  "version": "Version 1.0",
-  "platforms": "string",
-  "brief": {
-    "product": "2-3 sentences",
-    "audience": "Target users and environment",
-    "primaryJob": "Core user goal",
-    "designIdea": "Original visual metaphor and tone",
-    "principles": [{"title": "string", "detail": "string"}],
-    "avoided": "Visual clichés to avoid"
-  },
-  "palette": [
-    {"token": "--color-paper", "lightHex": "#...", "darkHex": "#...", "usedFor": "Page background"},
-    {"token": "--color-surface", "lightHex": "#...", "darkHex": "#...", "usedFor": "Cards and sheets"},
-    {"token": "--color-primary", "lightHex": "#...", "darkHex": "#...", "usedFor": "Primary actions"},
-    {"token": "--color-accent", "lightHex": "#...", "darkHex": "#...", "usedFor": "Highlights and badges"},
-    {"token": "--color-ink", "lightHex": "#...", "darkHex": "#...", "usedFor": "Primary text"},
-    {"token": "--color-muted", "lightHex": "#...", "darkHex": "#...", "usedFor": "Secondary text"},
-    {"token": "--color-border", "lightHex": "#...", "darkHex": "#...", "usedFor": "Dividers and borders"},
-    {"token": "--color-danger", "lightHex": "#...", "darkHex": "#...", "usedFor": "Errors and warnings"}
-  ],
-  "alternativePalettes": [
-    {
-      "name": "Option Name (e.g. Terracotta Harvest)",
-      "mood": "Warm, earthy, high-contrast",
-      "colors": [
-        {"label": "Paper", "hex": "#..."},
-        {"label": "Surface", "hex": "#..."},
-        {"label": "Primary", "hex": "#..."},
-        {"label": "Accent", "hex": "#..."},
-        {"label": "Ink", "hex": "#..."},
-        {"label": "Border", "hex": "#..."}
-      ]
-    }
-  ],
-  "typography": {
-    "interfaceFont": "Font name and weights",
-    "readingFont": "Font name and weights",
-    "monoFont": "Monospace font",
-    "rules": ["Rule 1", "Rule 2"]
-  },
-  "screens": [
-    {"name": "Screen Name", "purpose": "What it does", "keyElements": ["Element 1", "Element 2", "Element 3", "Element 4"]}
-  ],
-  "components": [
-    {"name": "Component", "anatomy": "Sizes, padding, radius", "colors": "Token names", "behavior": "States & feedback"}
-  ],
-  "interactions": [
-    {"moment": "Interaction", "duration": "150 ms", "behavior": "Animation/feedback"}
-  ],
-  "accessibility": ["WCAG AA rule", "Touch target rule", "Screen reader / high-contrast rule"]
-}
-
-${conversationContext ? `Previous conversation context:\n${conversationContext}\n\n` : ''}Latest User Request:
-${userPrompt}`;
-
-    try {
-      const res = await fetch(`${this.baseUrl}/api/chat`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model,
-          format: 'json',
-          stream: false,
-          think: false,
-          keep_alive: '30m',
-          options: { temperature: 0.45, num_ctx: 16384, num_predict: 3200 },
-          messages: [{ role: 'user', content: schemaInstruction }],
-        }),
-        signal: AbortSignal.timeout(120_000),
-      });
-      if (!res.ok) {
-        this.logger.warn(`generateVisualDesignSpecJson HTTP ${res.status}`);
-        return null;
-      }
-      const data = await res.json();
-      const parsed = JSON.parse((data?.message?.content || '').trim()) as VisualDesignSpecJson;
-      if (!parsed?.appName || !Array.isArray(parsed?.screens)) {
-        return null;
-      }
-      return parsed;
-    } catch (err: any) {
-      this.logger.warn(`generateVisualDesignSpecJson failed: ${err.message}`);
-      return null;
-    }
   }
 }
