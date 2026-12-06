@@ -295,10 +295,10 @@ export class ChatService {
                   : m.content,
             })),
           ),
-      dto.imageGeneration
+      isImageEditOrGenPre
         ? Promise.resolve<ResolvedDocumentIntent>('no')
         : this.skillRouter.resolveDocumentIntent(cleanUserQuery),
-      dto.imageGeneration
+      isImageEditOrGenPre
         ? Promise.resolve<Awaited<ReturnType<DocumentsService['search']>>>([])
         : this.retrieveKbCitations(dto, cleanUserQuery, priorHistory, hasAttachments, model),
     ]);
@@ -329,7 +329,9 @@ export class ChatService {
     }
 
     const wantsImageGen =
-      Boolean(dto.imageGeneration) || matchedSkill?.post_action === 'send_to_comfyui';
+      Boolean(dto.imageGeneration) ||
+      isImageEditOrGenPre ||
+      matchedSkill?.post_action === 'send_to_comfyui';
 
     const isHtmlFileSkill = matchedSkill?.output?.default === 'html_file';
     const resolvedDocPostAction: SkillPostAction =
@@ -1518,99 +1520,12 @@ export class ChatService {
         message: `Applying image transform (${codeTransform.op})...`,
       });
     } else if (initImageBase64) {
+      strategy = 'kontext';
+      effectivePrompt = cleanMsg;
+      denoise = 1.0;
       this.sendSse(res, {
         type: 'status',
-        message: 'Analyzing image and planning edit...',
-      });
-
-      const parentPrompt = !hasAttached ? recentRef?.prompt : undefined;
-      const visionAnalysis =
-        needsMaskedInpaint || !parentPrompt
-          ? await this.ollamaService.analyzeImageForEdit(initImageBase64, cleanMsg)
-          : null;
-      const sourceDesc = parentPrompt || visionAnalysis?.description || '';
-      if (needsMaskedInpaint) {
-        maskBox = visionAnalysis?.maskBox ?? { x1: 40, y1: 240, x2: 450, y2: 900 };
-        strategy = 'inpaint';
-      }
-
-      try {
-        const editPlanRaw = await this.ollamaService.complete({
-          model: MODEL_ROLES.chat,
-          priority: GpuPriority.TOOL,
-          format: IMAGE_EDIT_PLAN_SCHEMA,
-          temperature: 0.25,
-          numCtx: 4096,
-          numPredict: 360,
-          repeatPenalty: 1.05,
-          think: false,
-          label: 'image-edit-plan',
-          timeoutMs: 45_000,
-          messages: [
-            {
-              role: 'system',
-              content: [
-                'You rewrite an image edit instruction into a complete FLUX prompt describing the FULL final visual scene.',
-                'Never write instructions like "convert to" or "add to current image". Describe what is visually present.',
-                needsMaskedInpaint
-                  ? 'Because masked inpainting will paint the added/changed subject into the target region while preserving the rest, clearly describe the added subject in the target area AND the matching scene/art style/lighting (e.g. "Two cute 3D animated red pandas standing side by side on a mossy forest log..."). Set denoise to 0.95.'
-                  : '- For style conversions (e.g. "convert to pixel style", "anime", "watercolor"): state the medium/style prominently first (e.g. "16-bit retro pixel art sprite illustration, crisp blocky square pixels...") while keeping the subjects/scene intact, and set denoise between 0.78 and 0.86.',
-                'Return ONLY valid JSON matching the schema.',
-              ].join('\n'),
-            },
-            {
-              role: 'user',
-              content: [
-                sourceDesc
-                  ? `Source image visual description: ${sourceDesc}`
-                  : 'Source image provided as img2img/inpaint input.',
-                visionAnalysis?.localPrompt
-                  ? `Vision suggested edit description: ${visionAnalysis.localPrompt}`
-                  : '',
-                `User edit request: ${cleanMsg}`,
-              ]
-                .filter(Boolean)
-                .join('\n'),
-            },
-          ],
-        });
-        const plan = JSON.parse(editPlanRaw) as {
-          strategy?: string;
-          editedPrompt?: string;
-          denoise?: number;
-          changeSummary?: string;
-        };
-        if (plan.editedPrompt?.trim()) {
-          effectivePrompt = plan.editedPrompt.trim();
-        } else if (visionAnalysis?.localPrompt) {
-          effectivePrompt = visionAnalysis.localPrompt;
-        } else if (sourceDesc) {
-          effectivePrompt = `${cleanMsg}, ${sourceDesc}`;
-        }
-        if (needsMaskedInpaint) {
-          denoise = 1.0;
-          strategy = 'inpaint';
-        } else if (typeof plan.denoise === 'number' && Number.isFinite(plan.denoise)) {
-          denoise = Math.min(Math.max(plan.denoise, 0.55), 0.90);
-        }
-        if (!needsMaskedInpaint && plan.strategy) strategy = plan.strategy;
-        if (plan.changeSummary?.trim()) changeSummary = plan.changeSummary.trim();
-      } catch {
-        effectivePrompt =
-          visionAnalysis?.localPrompt ||
-          (sourceDesc ? `${cleanMsg} aesthetic of ${sourceDesc}` : cleanMsg);
-        denoise = needsMaskedInpaint
-          ? 1.0
-          : /\b(pixel|anime|cartoon|watercolor|oil|sketch|style)\b/i.test(cleanMsg)
-            ? 0.82
-            : 0.72;
-      }
-
-      this.sendSse(res, {
-        type: 'status',
-        message: needsMaskedInpaint
-          ? 'Adding edit to image (FLUX.1 schnell inpaint)...'
-          : 'Editing image (FLUX.1 schnell img2img)...',
+        message: 'Editing image (FLUX.1 Kontext)...',
       });
     } else {
       this.sendSse(res, {
@@ -1623,9 +1538,8 @@ export class ChatService {
     const toolRes = await this.toolsService.execute('generate_image', {
       prompt: effectivePrompt,
       ...(initImageBase64 ? { initImageBase64 } : {}),
-      ...(maskBox ? { maskBox } : {}),
       ...(denoise !== undefined ? { denoise } : {}),
-      ...(initImageBase64 ? { steps: needsMaskedInpaint ? 6 : 8 } : {}),
+      ...(initImageBase64 ? { steps: 20 } : {}),
       ...(seed && strategy === 'tweak' ? { seed } : {}),
       strategy,
       ...(codeTransform ? { transform: codeTransform } : {}),

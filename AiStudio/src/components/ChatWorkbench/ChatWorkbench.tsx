@@ -33,6 +33,8 @@ export interface ChatWorkbenchProps {
   onScrollToBottom: () => void;
   onSelectSession: (id: string) => void;
   onNewChat: () => void;
+  onRenameSession?: (id: string, newTitle: string) => void;
+  onDeleteSession?: (id: string) => void;
   onOpenMemory: () => void;
   onOpenSettings: () => void;
   onCloseMobileMenu: () => void;
@@ -71,6 +73,8 @@ export function ChatWorkbench({
   onScrollToBottom,
   onSelectSession,
   onNewChat,
+  onRenameSession,
+  onDeleteSession,
   onOpenMemory,
   onOpenSettings,
   onCloseMobileMenu,
@@ -94,6 +98,8 @@ export function ChatWorkbench({
         activeSessionId={activeConversationId}
         onSelectSession={onSelectSession}
         onNewChat={onNewChat}
+        onRenameSession={onRenameSession}
+        onDeleteSession={onDeleteSession}
         onOpenMemory={onOpenMemory}
         onOpenSettings={onOpenSettings}
         isOpenMobile={isMobileMenuOpen}

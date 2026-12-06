@@ -13,6 +13,8 @@ export interface SidebarProps {
   activeSessionId?: string;
   onSelectSession?: (id: string) => void;
   onNewChat?: () => void;
+  onRenameSession?: (id: string, newTitle: string) => void;
+  onDeleteSession?: (id: string) => void;
   onOpenSettings?: () => void;
   onOpenMemory?: () => void;
   isOpenMobile?: boolean;
@@ -31,12 +33,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
   activeSessionId = "1",
   onSelectSession,
   onNewChat,
+  onRenameSession,
+  onDeleteSession,
   onOpenSettings,
   onOpenMemory,
   isOpenMobile = false,
   onCloseMobile,
 }) => {
   const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
+  const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState("");
+
+  const commitRename = (sessionId: string, originalTitle: string) => {
+    const trimmed = editingTitle.trim();
+    if (trimmed && trimmed !== originalTitle) {
+      onRenameSession?.(sessionId, trimmed);
+    }
+    setEditingSessionId(null);
+    setEditingTitle("");
+  };
 
   const categories = Array.from(new Set(sessions.map((s) => s.category || "Recent")));
 
@@ -64,40 +79,71 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   .filter((s) => (s.category || "Recent") === cat)
                   .map((session) => {
                     const isSelected = session.id === activeSessionId;
+                    const isEditing = session.id === editingSessionId;
                     return (
                       <div
                         key={session.id}
                         className="nav-item-wrapper"
                         onMouseLeave={() => activeMenuId === session.id && setActiveMenuId(null)}
                       >
-                        <button
-                          type="button"
-                          className="nav-item"
-                          aria-current={isSelected ? "page" : undefined}
-                          onClick={() => onSelectSession?.(session.id)}
-                        >
-                          <MessageSquare size={16} className="nav-item-icon" />
-                          <span className="nav-item-text">{session.title}</span>
-                        </button>
+                        {isEditing ? (
+                          <div className="nav-item nav-item-editing">
+                            <MessageSquare size={16} className="nav-item-icon" />
+                            <input
+                              type="text"
+                              className="nav-item-rename-input"
+                              value={editingTitle}
+                              autoFocus
+                              onChange={(e) => setEditingTitle(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  commitRename(session.id, session.title);
+                                } else if (e.key === "Escape") {
+                                  setEditingSessionId(null);
+                                  setEditingTitle("");
+                                }
+                              }}
+                              onBlur={() => commitRename(session.id, session.title)}
+                            />
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            className="nav-item"
+                            aria-current={isSelected ? "page" : undefined}
+                            onClick={() => onSelectSession?.(session.id)}
+                          >
+                            <MessageSquare size={16} className="nav-item-icon" />
+                            <span className="nav-item-text">{session.title}</span>
+                          </button>
+                        )}
 
-                        <button
-                          type="button"
-                          className="nav-item-more-btn"
-                          aria-label="More options"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setActiveMenuId(activeMenuId === session.id ? null : session.id);
-                          }}
-                        >
-                          <MoreHorizontal size={14} />
-                        </button>
+                        {!isEditing && (
+                          <button
+                            type="button"
+                            className="nav-item-more-btn"
+                            aria-label="More options"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setActiveMenuId(activeMenuId === session.id ? null : session.id);
+                            }}
+                          >
+                            <MoreHorizontal size={14} />
+                          </button>
+                        )}
 
-                        {activeMenuId === session.id && (
+                        {activeMenuId === session.id && !isEditing && (
                           <div className="nav-context-menu">
                             <button
                               type="button"
                               className="context-menu-item"
-                              onClick={() => setActiveMenuId(null)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setActiveMenuId(null);
+                                setEditingSessionId(session.id);
+                                setEditingTitle(session.title);
+                              }}
                             >
                               <Edit2 size={13} />
                               <span>Rename</span>
@@ -105,7 +151,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             <button
                               type="button"
                               className="context-menu-item danger"
-                              onClick={() => setActiveMenuId(null)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setActiveMenuId(null);
+                                onDeleteSession?.(session.id);
+                              }}
                             >
                               <Trash2 size={13} />
                               <span>Delete</span>

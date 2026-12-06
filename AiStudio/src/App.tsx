@@ -47,6 +47,8 @@ export function App() {
     setSettings,
     selectSession,
     createNewChat,
+    renameConversation,
+    deleteConversation,
     updateConversationModel,
     ensureValidModel,
     toggleRagEnabled,
@@ -189,6 +191,14 @@ export function App() {
           onScrollToBottom={() => scrollToBottom(true)}
           onSelectSession={handleSelectSession}
           onNewChat={handleNewChat}
+          onRenameSession={(id, title) => {
+            void renameConversation(id, title);
+          }}
+          onDeleteSession={(id) => {
+            setIsSourcesOpen(false);
+            setActiveArtifact(null);
+            void deleteConversation(id);
+          }}
           onOpenMemory={() => setActiveTab("memory")}
           onOpenSettings={() => setActiveTab("settings")}
           onCloseMobileMenu={() => setIsMobileMenuOpen(false)}

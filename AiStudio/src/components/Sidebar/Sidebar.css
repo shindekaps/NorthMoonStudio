@@ -134,6 +134,23 @@
   flex: 1;
 }
 
+.nav-item-editing {
+  background: var(--color-sunken);
+  border-color: var(--color-tide);
+  cursor: default;
+}
+
+.nav-item-rename-input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--color-ink);
+  font: 400 var(--text-sm) var(--font-sans);
+  padding: 0;
+}
+
 .nav-item-more-btn {
   position: absolute;
   right: var(--space-2);

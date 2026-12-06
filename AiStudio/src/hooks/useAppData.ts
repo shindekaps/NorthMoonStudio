@@ -211,6 +211,71 @@ export function useAppData({ showToast }: UseAppDataOptions) {
     [activeConversation, showToast],
   );
 
+  const renameConversation = useCallback(
+    async (id: string, title: string) => {
+      const trimmed = title.trim();
+      if (!trimmed) return;
+      setConversations((prev) => {
+        const next = prev.map((c) => (c.id === id ? { ...c, title: trimmed } : c));
+        storageService.saveConversations(next);
+        return next;
+      });
+      try {
+        await apiService.updateConversation(id, { title: trimmed });
+      } catch {
+        // Offline fallback
+      }
+    },
+    [],
+  );
+
+  const deleteConversation = useCallback(
+    async (id: string) => {
+      const remaining = conversations.filter((c) => c.id !== id);
+      if (remaining.length === 0) {
+        const fallbackModel = activeConversation?.model || settings.defaultModel || "qwen2.5-coder:7b";
+        const newConv: Conversation = {
+          id: `conv-${Date.now()}`,
+          title: "New chat",
+          category: "Today",
+          model: fallbackModel,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          messages: [],
+        };
+        setConversations([newConv]);
+        storageService.saveConversations([newConv]);
+        setActiveConversationId(newConv.id);
+        storageService.setActiveConversationId(newConv.id);
+        try {
+          await apiService.deleteConversation(id);
+          await apiService.createConversation({
+            id: newConv.id,
+            title: newConv.title,
+            model: newConv.model,
+            category: newConv.category,
+          });
+        } catch {
+          // Offline fallback
+        }
+        return;
+      }
+
+      setConversations(remaining);
+      storageService.saveConversations(remaining);
+      if (activeConversationId === id) {
+        setActiveConversationId(remaining[0].id);
+        storageService.setActiveConversationId(remaining[0].id);
+      }
+      try {
+        await apiService.deleteConversation(id);
+      } catch {
+        // Offline fallback
+      }
+    },
+    [conversations, activeConversationId, activeConversation?.model, settings.defaultModel],
+  );
+
   const ensureValidModel = useCallback(
     (fallbackModelId: string) => {
       if (!activeConversation) return;
@@ -348,6 +413,8 @@ export function useAppData({ showToast }: UseAppDataOptions) {
     setSettings,
     selectSession,
     createNewChat,
+    renameConversation,
+    deleteConversation,
     updateConversationModel,
     ensureValidModel,
     toggleRagEnabled,

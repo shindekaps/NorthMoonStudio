@@ -1,6 +1,6 @@
 # NorthMoon AI Studio
 
-A 100% local, privacy-first AI workspace combining a **React 19 + Vite** frontend (`AiStudio/`), a **NestJS** API server (`backend/`), **Ollama** for local LLM, vision, and embedding inference, and **ComfyUI (FLUX)** for local image generation and masked editing.
+A 100% local, privacy-first AI workspace combining a **React 19 + Vite** frontend (`AiStudio/`), a **NestJS** API server (`backend/`), **Ollama** for local LLM, vision, and embedding inference, and **ComfyUI** (**FLUX.1 schnell** for image generation + **FLUX.1 Kontext** for instruction-based image editing).
 
 ---
 
@@ -10,7 +10,7 @@ A 100% local, privacy-first AI workspace combining a **React 19 + Vite** fronten
 - **RAG Knowledge Base & Citations:** Upload PDFs or raw Markdown/text notes, index per-page chunks into **LanceDB** (`768`-dim `nomic-embed-text` embeddings), scope queries to specific documents, and inspect source snippets with page numbers and match accuracy percentages. PDFs attached directly in chat are automatically saved and indexed into the Knowledge Base for reuse across conversations.
 - **Multi-Step Skill Pipelines:** Intent-routed `SKILL.md` workflows (`SkillRouterService` + `PipelineRunnerService`) that generate interactive HTML prototypes (with live preview, device-width toggles, and source inspection) as well as compiled **PDF**, **DOCX**, and **PPTX** documents.
 - **Artifact Revisions & Version History:** Follow-up prompts incrementally update active HTML prototypes or generated documents while saving restoreable snapshots in SQLite (`artifacts` and `artifact_versions`).
-- **Image Generation, Style Transfer & Inpainting:** Routes image prompts cleanly between vision understanding/OCR (`OllamaVisionService`), FLUX txt2img/img2img, and localized masked additions (`ComfyUI`).
+- **Image Generation & Instruction Editing:** Routes image prompts cleanly between vision understanding/OCR (`OllamaVisionService`), **FLUX.1 schnell** text-to-image generation, and **FLUX.1 Kontext** instruction-based image editing (`ComfyUI`).
 - **Single-GPU VRAM Scheduling:** `GpuSchedulerService` serializes heavy model execution (`INTERACTIVE`, `TOOL`, and `BACKGROUND` priority tiers) so large local models do not collide in VRAM.
 - **Memory & Fine-Tuning Feedback:** Persist custom user instructions (`memory_rules`) and review/approve ratings for sensitive-filtered **JSONL** export.
 
@@ -24,7 +24,7 @@ flowchart LR
     API["NestJS Backend (:3001)\nChat, Documents, Skills, Tools, Memory, Feedback"]
     DB["SQLite (WAL) + LanceDB\nbackend/data/"]
     Ollama["Ollama (:11434)\nChat, Vision, Embeddings"]
-    Comfy["ComfyUI (:8188)\nFLUX Gen / Edit / Inpaint"]
+    Comfy["ComfyUI (:8188)\nFLUX.1 schnell (Gen) / Kontext (Edit)"]
 
     UI -->|"HTTP + SSE (/api)"| API
     UI -.->|"Offline Fallback (/ollama)"| Ollama
@@ -127,4 +127,9 @@ npm test
 | `PORT` | `3001` | NestJS HTTP server port |
 | `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | Local Ollama API base URL |
 | `COMFYUI_URL` | `http://127.0.0.1:8188` | ComfyUI API base URL for FLUX workflows |
+| `FLUX_CHECKPOINT` | `flux1-schnell-fp8.safetensors` | ComfyUI checkpoint used for text-to-image generation |
+| `FLUX_KONTEXT_MODEL` | `flux1-dev-kontext_fp8_scaled.safetensors` | ComfyUI diffusion model (`models/diffusion_models/`) used for image editing |
+| `FLUX_CLIP_L` | `clip_l.safetensors` | CLIP-L text encoder (`models/text_encoders/`) for Kontext edits |
+| `FLUX_T5XXL` | `t5xxl_fp8_e4m3fn_scaled.safetensors` | T5-XXL text encoder (`models/text_encoders/`) for Kontext edits |
+| `FLUX_VAE` | `ae.safetensors` | FLUX VAE (`models/vae/`) for Kontext edits |
 | `SKILL_DUPLICATE_THRESHOLD` | `0.9` | Cosine similarity threshold for duplicate skill detection |

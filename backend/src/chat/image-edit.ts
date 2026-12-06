@@ -27,13 +27,13 @@ const TEXT_CONVERSION_TARGET =
   /\b(convert|turn|export|format|make)\s+(?:it|this|the\s+(?:image|table|text|data))?\s*into\s+(?:text|csv|json|markdown|table|pdf|doc|docx)\b|\bconvert\s+to\s+(?:text|csv|json|markdown|table|pdf|doc|docx)\b/i;
 
 const VISUAL_STYLE_TARGET =
-  /\b(pixel(?:\s*(?:art|style))?|anime|cartoon|watercolor|oil\s+painting|pencil\s+sketch|sketch|cyberpunk|ghibli|comic|3d\s+render|illustration|vintage|sepia)\b/i;
+  /\b(pixel(?:\s*(?:art|style))?|anime|cartoon|watercolor|oil\s+painting|pencil\s+sketch|sketch|cyberpunk|ghibli|comic|3d\s+render|illustration|vintage|retro|sepia|(?:19)?(?:70|80|90)s\s+(?:style|film|portrait|look))\b/i;
 
 const VISUAL_TRANSFORM_ACTION =
   /\b(rotate|flip|crop|resize|blur|sharpen|brighten|darken|grayscale|black\s+and\s+white|b&w|monochrome|upscale|remove\s+(?:the\s+)?background)\b/i;
 
 const VISUAL_SCENE_EDIT =
-  /\b(add|remove|erase|replace|put|place|change|make|turn|convert|restyle|recolou?r|colori[sz]e)\b[\s\S]*\b(image|photo|pic(?:ture)?|background|foreground|sky|shirt|hat|glasses|sunglasses|face|hair|person|cat|dog|panda|animal|object|style|night|day|sunset|sunrise|darker|lighter|brighter|colour|color)\b/i;
+  /\b(add|remove|erase|replace|put|place|change|make|turn|convert|transform|restyle|recolou?r|colori[sz]e)\b[\s\S]*\b(image|photo|pic(?:ture)?|portrait|background|foreground|sky|shirt|hat|glasses|sunglasses|face|hair|person|cat|dog|panda|animal|object|style|night|day|sunset|sunrise|darker|lighter|brighter|colour|color)\b/i;
 
 const NEW_IMAGE_EXPLICIT =
   /\b(new\s+(?:image|picture|photo)|another\s+(?:image|one)|from\s+scratch|different\s+(?:image|scene)|generate\s+a\s+new)\b/i;

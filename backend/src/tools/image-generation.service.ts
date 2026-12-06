@@ -81,21 +81,15 @@ export class ImageGenerationService {
     const height = Math.min(Math.max(Number(params.height) || 1024, 512), 1536);
     const steps = params.steps
       ? Math.min(Math.max(Number(params.steps), 1), 30)
-      : hasMask
-        ? 6
-        : isEdit
-          ? 8
-          : 4;
-    const denoise = isEdit
-      ? hasMask
-        ? Math.min(Math.max(Number(params.denoise) || 1.0, 0.8), 1.0)
-        : Math.min(Math.max(Number(params.denoise) || 0.82, 0.25), 0.98)
-      : 1.0;
+      : isEdit
+        ? 20
+        : 4;
+    const denoise = 1.0;
     const seed =
       typeof params.seed === 'number' && Number.isFinite(params.seed) && params.seed > 0
         ? Math.floor(params.seed)
         : Math.floor(Math.random() * 2_147_483_647) + 1;
-    const strategy = params.strategy || (hasMask ? 'inpaint' : isEdit ? 'edit' : 'new');
+    const strategy = params.strategy || (hasMask ? 'inpaint' : isEdit ? 'kontext' : 'new');
 
     return this.gpuScheduler.runOnGpu(
       MODEL_ROLES.image,
@@ -344,16 +338,21 @@ export class ImageGenerationService {
     }
 
     const executeRun = async (runSeed: number, runDenoise: number): Promise<Buffer> => {
-      const workflow = this.buildFluxSchnellWorkflow({
-        prompt: params.prompt,
-        width: targetW,
-        height: targetH,
-        steps: params.steps,
-        seed: runSeed,
-        initImageName: uploadedImageRef,
-        maskImageName: uploadedMaskRef,
-        denoise: runDenoise,
-      });
+      const workflow = uploadedImageRef
+        ? this.buildFluxKontextEditWorkflow({
+            prompt: params.prompt,
+            steps: params.steps,
+            seed: runSeed,
+            initImageName: uploadedImageRef,
+          })
+        : this.buildFluxSchnellWorkflow({
+            prompt: params.prompt,
+            width: targetW,
+            height: targetH,
+            steps: params.steps,
+            seed: runSeed,
+            denoise: runDenoise,
+          });
 
       if (JSON.stringify(workflow).includes('{{')) {
         throw new Error('Unreplaced placeholder detected in ComfyUI workflow.');
@@ -507,6 +506,85 @@ export class ImageGenerationService {
       throw new Error('ComfyUI /upload/image did not return a filename.');
     }
     return data.subfolder ? `${data.subfolder}/${data.name}` : data.name;
+  }
+
+  private buildFluxKontextEditWorkflow(params: {
+    prompt: string;
+    steps: number;
+    seed: number;
+    initImageName: string;
+  }): Record<string, any> {
+    const kontextUnet =
+      process.env.FLUX_KONTEXT_MODEL || 'flux1-dev-kontext_fp8_scaled.safetensors';
+    const clipL = process.env.FLUX_CLIP_L || 'clip_l.safetensors';
+    const t5xxl = process.env.FLUX_T5XXL || 't5xxl_fp8_e4m3fn_scaled.safetensors';
+    const vaeName = process.env.FLUX_VAE || 'ae.safetensors';
+
+    return {
+      '1': {
+        class_type: 'UNETLoader',
+        inputs: { unet_name: kontextUnet, weight_dtype: 'default' },
+      },
+      '2': {
+        class_type: 'DualCLIPLoader',
+        inputs: { clip_name1: clipL, clip_name2: t5xxl, type: 'flux' },
+      },
+      '3': {
+        class_type: 'VAELoader',
+        inputs: { vae_name: vaeName },
+      },
+      '4': {
+        class_type: 'LoadImage',
+        inputs: { image: params.initImageName },
+      },
+      '5': {
+        class_type: 'FluxKontextImageScale',
+        inputs: { image: ['4', 0] },
+      },
+      '6': {
+        class_type: 'VAEEncode',
+        inputs: { pixels: ['5', 0], vae: ['3', 0] },
+      },
+      '8': {
+        class_type: 'CLIPTextEncode',
+        inputs: { text: params.prompt, clip: ['2', 0] },
+      },
+      '9': {
+        class_type: 'CLIPTextEncode',
+        inputs: { text: '', clip: ['2', 0] },
+      },
+      '10': {
+        class_type: 'ReferenceLatent',
+        inputs: { conditioning: ['8', 0], latent: ['6', 0] },
+      },
+      '11': {
+        class_type: 'FluxGuidance',
+        inputs: { conditioning: ['10', 0], guidance: 2.5 },
+      },
+      '12': {
+        class_type: 'KSampler',
+        inputs: {
+          seed: params.seed,
+          steps: params.steps,
+          cfg: 1.0,
+          sampler_name: 'euler',
+          scheduler: 'simple',
+          denoise: 1.0,
+          model: ['1', 0],
+          positive: ['11', 0],
+          negative: ['9', 0],
+          latent_image: ['6', 0],
+        },
+      },
+      '13': {
+        class_type: 'VAEDecode',
+        inputs: { samples: ['12', 0], vae: ['3', 0] },
+      },
+      '7': {
+        class_type: 'SaveImage',
+        inputs: { filename_prefix: 'northmoon_kontext', images: ['13', 0] },
+      },
+    };
   }
 
   private buildFluxSchnellWorkflow(params: {
